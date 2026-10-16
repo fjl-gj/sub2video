@@ -6,6 +6,7 @@ import { authReturnPath } from '@/shared/lib/auth-redirect'
 import { useAuthStore } from '@/stores/auth'
 import S2VButton from '@/shared/ui/S2VButton.vue'
 import S2VInput from '@/shared/ui/S2VInput.vue'
+import AuthAgreement from './AuthAgreement.vue'
 import { authErrorMessage } from './errors'
 
 const router = useRouter()
@@ -14,6 +15,7 @@ const auth = useAuthStore()
 const email = ref('')
 const password = ref('')
 const showPassword = ref(false)
+const agree = ref(false)
 const loading = ref(false)
 const error = ref('')
 
@@ -22,7 +24,7 @@ onMounted(() => { void auth.fetchPublicSettings().catch(() => undefined) })
 function retrySession() { window.location.reload() }
 
 async function login() {
-  if (loading.value || !email.value.trim() || !password.value) return
+  if (loading.value || !agree.value || !email.value.trim() || !password.value) return
   error.value = ''
   loading.value = true
   try {
@@ -55,9 +57,9 @@ async function login() {
       </S2VInput>
       <div v-if="auth.publicSettings?.passwordResetEnabled !== false" class="s2v-auth-forgot"><RouterLink class="s2v-auth-text-link" to="/auth/forgot-password">忘记密码？</RouterLink></div>
       <p v-if="error" class="s2v-auth-error" role="alert">{{ error }}</p>
+      <AuthAgreement v-model="agree" :disabled="loading" />
       <S2VButton type="submit" variant="primary" size="xl" :loading="loading" block>登录</S2VButton>
     </form>
-    <p class="s2v-auth-legal">登录即表示你已阅读并同意 <RouterLink class="s2v-auth-text-link" to="/auth/terms">服务条款</RouterLink> 与 <RouterLink class="s2v-auth-text-link" to="/auth/privacy">隐私政策</RouterLink>。</p>
     <div class="s2v-auth-switch">
       <template v-if="auth.publicSettings?.registrationEnabled !== false"><span>第一次来这里？</span><button class="s2v-auth-text-link" type="button" @click="router.push({ path: '/auth/register', query: { redirect: authReturnPath(route.query.redirect) } })">创建新账号</button></template>
       <span v-else>新账号注册暂未开放</span>

@@ -6,6 +6,7 @@ import { authReturnPath } from '@/shared/lib/auth-redirect'
 import { useAuthStore } from '@/stores/auth'
 import S2VButton from '@/shared/ui/S2VButton.vue'
 import S2VInput from '@/shared/ui/S2VInput.vue'
+import AuthAgreement from './AuthAgreement.vue'
 import { authErrorMessage } from './errors'
 
 const router = useRouter()
@@ -119,7 +120,7 @@ onBeforeUnmount(() => { codeRequest += 1; stopCountdown() })
         </S2VInput>
         <p v-if="codeNotice" class="s2v-auth-code-help" role="status">{{ codeNotice }}</p>
       </div>
-      <label class="s2v-auth-agreement"><input v-model="agree" type="checkbox" required :disabled="loading" aria-label="同意服务条款与隐私政策" /><span>我已阅读并同意 <RouterLink class="s2v-auth-text-link" to="/auth/terms" target="_blank">服务条款</RouterLink> 与 <RouterLink class="s2v-auth-text-link" to="/auth/privacy" target="_blank">隐私政策</RouterLink></span></label>
+      <AuthAgreement v-model="agree" :disabled="loading" />
       <p v-if="error" class="s2v-auth-error" role="alert">{{ error }}</p>
       <S2VButton type="submit" variant="primary" size="xl" :loading="loading" block :disabled="!canRegister">注册并进入</S2VButton>
     </form>

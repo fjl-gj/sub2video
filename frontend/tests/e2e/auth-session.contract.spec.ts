@@ -62,6 +62,7 @@ async function seedSession(page: Page) {
 async function login(page: Page, email = user.email) {
   await page.getByLabel('邮箱', { exact: true }).fill(email)
   await page.getByLabel('密码', { exact: true }).fill('fixture-password-only')
+  await page.getByRole('checkbox', { name: '同意服务条款与隐私政策' }).check()
   await page.getByRole('button', { name: '登录', exact: true }).click()
 }
 

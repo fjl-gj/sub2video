@@ -30,7 +30,9 @@ for (const path of ['/auth/login', '/auth/register']) {
     for (const copy of removedAuthCopy) await expect(page.locator('body')).not.toContainText(copy)
     await expect(page.getByLabel('邮箱', { exact: true })).toBeEditable()
     await expect(page.getByRole('button', { name: '播放背景影像', exact: true })).toBeVisible()
-    await expect(page.locator('.s2v-auth-footer').getByRole('link', { name: '隐私政策', exact: true })).toBeVisible()
+    await expect(page.locator('.s2v-auth-footer')).toHaveCount(0)
+    await expect(page.getByRole('checkbox', { name: '同意服务条款与隐私政策' })).toBeVisible()
+    await expect(page.getByText('登录即表示你已阅读并同意')).toHaveCount(0)
     expect(unmatched).toEqual([])
   })
 }
@@ -51,6 +53,7 @@ test('login uses real form semantics, reveals password and retries without clear
   await expect(password).toHaveAttribute('autocomplete', 'current-password')
   await email.fill('creator@example.test')
   await password.fill('sample-password')
+  await page.getByRole('checkbox', { name: '同意服务条款与隐私政策' }).check()
   await page.getByRole('button', { name: '显示密码', exact: true }).click()
   await expect(password).toHaveAttribute('type', 'text')
   await page.getByRole('button', { name: '隐藏密码', exact: true }).click()

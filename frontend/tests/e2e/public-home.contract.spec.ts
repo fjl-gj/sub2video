@@ -60,6 +60,7 @@ async function seedPublicHome(page: Page) {
 async function login(page: Page) {
   await page.getByLabel('邮箱', { exact: true }).fill(user.email)
   await page.getByLabel('密码', { exact: true }).fill('fixture-password-only')
+  await page.getByRole('checkbox', { name: '同意服务条款与隐私政策' }).check()
   await page.getByRole('button', { name: '登录', exact: true }).click()
 }
 
@@ -311,7 +312,8 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
       expect(Math.abs(geometry.title.right - geometry.enter.right), 'Headline and primary action share their right edge.').toBeLessThanOrEqual(1)
       expect(geometry.enter.top - geometry.title.bottom).toBeGreaterThanOrEqual(24)
       expect(geometry.titleLineHeight).toBeGreaterThan(0)
-      expect(geometry.titleHeight, 'The headline should stay on one line when space allows.').toBeLessThanOrEqual(geometry.titleLineHeight * 2 + 2)
+      expect(geometry.titleHeight, 'The headline is two composed lines.').toBeGreaterThan(geometry.titleLineHeight + 2)
+      expect(geometry.titleHeight, 'The headline stays on exactly two lines.').toBeLessThanOrEqual(geometry.titleLineHeight * 2 + 2)
       expect(geometry.enter.height).toBeGreaterThanOrEqual(viewport.width < 768 ? 52 : 56)
       expect(geometry.overflow).toBeLessThanOrEqual(1)
       // Trial verifies real pointer hit testing without navigating or mutating.
@@ -329,8 +331,10 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     await expectHomeChrome(page)
     await page.getByRole('link', { name: '登录', exact: true }).click()
     await expect(page).toHaveURL((url) => url.pathname === '/auth/login')
-    await expect(page.getByLabel('法律信息').getByRole('link', { name: '服务条款', exact: true })).toBeVisible()
-    await expect(page.getByLabel('法律信息').getByRole('link', { name: '隐私政策', exact: true })).toBeVisible()
+    await expect(page.getByLabel('法律信息')).toHaveCount(0)
+    await expect(page.getByRole('checkbox', { name: '同意服务条款与隐私政策' })).toBeVisible()
+    await expect(page.locator('.s2v-auth-agreement')).toContainText('我已阅读并同意')
+    expect(await page.locator('.s2v-auth-agreement a').evaluateAll((links) => links.map((link) => getComputedStyle(link).textDecorationLine))).toEqual(['none', 'none'])
     expect(privateRequests).toEqual([])
     expect(mutations).toEqual([])
     expect(unmatchedRequests).toEqual([])

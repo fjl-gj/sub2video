@@ -50,6 +50,7 @@ async function seedJourney(page: Page, authenticated = true) {
 async function login(page: Page) {
   await page.getByLabel('邮箱', { exact: true }).fill(user.email)
   await page.getByLabel('密码', { exact: true }).fill('test-password-only')
+  await page.getByRole('checkbox', { name: '同意服务条款与隐私政策' }).check()
   await page.getByRole('button', { name: '登录', exact: true }).click()
 }
 

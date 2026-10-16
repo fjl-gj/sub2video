@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Pause, Play } from 'lucide-vue-next'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 
 const video = ref<HTMLVideoElement | null>(null)
@@ -84,11 +85,7 @@ onBeforeUnmount(() => {
     />
     <div class="s2v-auth-shade" aria-hidden="true" />
     </div>
-    <footer class="s2v-auth-footer s2v-auth-film-footer">
-      <slot />
-      <span v-if="playbackNote" class="s2v-auth-playback-note" aria-hidden="true">{{ playbackNote }}</span>
-      <span class="sr-only" role="status">{{ playbackNote }}</span>
-      <button v-if="!failed" class="s2v-auth-playback" type="button" :aria-label="playing ? '暂停背景影像' : '播放背景影像'" @click="togglePlayback">{{ playing ? '暂停背景' : '播放背景' }}</button>
-    </footer>
+    <span class="sr-only" role="status">{{ playbackNote }}</span>
+    <button v-if="!failed" class="s2v-auth-playback" type="button" :aria-label="playing ? '暂停背景影像' : '播放背景影像'" @click="togglePlayback"><Pause v-if="playing" :size="16" /><Play v-else :size="16" /></button>
   </div>
 </template>

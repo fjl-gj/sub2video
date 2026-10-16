@@ -62,6 +62,7 @@ test.describe('Sub2Video live public entrance', () => {
 
     await page.getByLabel('邮箱', { exact: true }).fill(email)
     await page.getByLabel('密码', { exact: true }).fill(password)
+    await page.getByRole('checkbox', { name: '同意服务条款与隐私政策' }).check()
     const loginResponsePromise = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/v1/auth/login')
     const catalogResponsePromise = page.waitForResponse((response) => response.request().method() === 'GET' && new URL(response.url()).pathname === '/api/v1/client/create/catalog')
     anonymous = false

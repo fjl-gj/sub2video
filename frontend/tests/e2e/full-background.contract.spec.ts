@@ -152,10 +152,8 @@ async function fillAuthentication(page: Page, register: boolean) {
   if (register) await page.getByLabel('昵称', { exact: true }).fill('布局测试创作者')
   await page.getByLabel('邮箱', { exact: true }).fill('layout@example.test')
   await page.getByLabel('密码', { exact: true }).fill('layout-fixture-password')
-  if (register) {
-    await page.getByLabel('邮箱验证码', { exact: true }).fill('123456')
-    await page.getByRole('checkbox', { name: '同意服务条款与隐私政策' }).check()
-  }
+  if (register) await page.getByLabel('邮箱验证码', { exact: true }).fill('123456')
+  await page.getByRole('checkbox', { name: '同意服务条款与隐私政策' }).check()
 }
 
 for (const width of widths) {
@@ -211,7 +209,8 @@ for (const viewport of [{ width: 320, height: 480 }, { width: 390, height: 667 }
       await expect(page.getByRole('alert')).toContainText('暂时无法连接服务')
       await expect(page.getByLabel('邮箱', { exact: true })).toHaveValue('layout@example.test')
       await expectReachable(page.getByRole('button', { name: register ? '返回登录' : '创建新账号', exact: true }))
-      await expectReachable(page.locator('.s2v-auth-footer').getByRole('link', { name: '隐私政策', exact: true }))
+      await expect(page.locator('.s2v-auth-footer')).toHaveCount(0)
+      await expectReachable(page.getByRole('link', { name: '隐私政策', exact: true }))
       await expectFullBackground(page, entrance)
       expect(fixture.submissions).toEqual([register ? '/api/v1/auth/register' : '/api/v1/auth/login'])
       expect(fixture.unmatched).toEqual([])
@@ -243,12 +242,9 @@ for (const entrance of entrances) {
     expect(film.radii).toEqual([0, 0, 0, 0])
     expect(film.borders).toEqual([0, 0, 0, 0])
     if (entrance.name === 'homepage') {
-      // Decorative media has no user-facing playback UI. It still stops when
-      // offscreen and resumes only when playback preferences allow it.
-      await page.locator('.s2v-public-footer').scrollIntoViewIfNeeded()
-      await expect(video).toHaveJSProperty('paused', true)
-      await page.evaluate(() => scrollTo(0, 0))
-      await expect(video).toHaveJSProperty('paused', false)
+      // The homepage film fills a locked viewport, so there is no footer to
+      // scroll offscreen. Reduced motion is the pause control that remains.
+      await expect(page.locator('.s2v-public-footer')).toHaveCount(0)
       await page.emulateMedia({ reducedMotion: 'reduce' })
       await expect(video).toHaveJSProperty('paused', true)
       await page.emulateMedia({ reducedMotion: 'no-preference' })
