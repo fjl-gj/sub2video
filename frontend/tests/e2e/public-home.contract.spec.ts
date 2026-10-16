@@ -336,11 +336,11 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     expect(unmatchedRequests).toEqual([])
   })
 
-  test('uses a loaded self-hosted artistic heading face and one reading face for public controls', async ({ page }) => {
+  test('uses Source Han Sans SC for homepage headline and public controls', async ({ page }) => {
     const { unmatchedRequests, privateRequests, mutations } = await seedPublicHome(page)
     const fontResponses: { url: string; status: number }[] = []
     page.on('response', (response) => {
-      if (/\/fonts\/[^/?]+\.woff2(?:\?|$)/.test(response.url())) {
+      if (/\/fonts\/source-han-sans-sc-[^/?]+\.woff2(?:\?|$)/.test(response.url())) {
         fontResponses.push({ url: response.url(), status: response.status() })
       }
     })
@@ -348,24 +348,14 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     await page.evaluate(() => document.fonts.ready)
     const typography = await page.evaluate(() => {
       const firstFamily = (element: Element) => getComputedStyle(element).fontFamily.split(',')[0]!.trim().replace(/^["']|["']$/g, '')
-      const displayHeadings = Array.from(document.querySelectorAll('.s2v-home h1'))
-      const reading = Array.from(document.querySelectorAll('.s2v-public-home-login, .s2v-home-primary-link'))
-      const displayFaces: { family: string; status: string; weight: string }[] = []
-      document.fonts.forEach((face) => {
-        if (face.family.replace(/^["']|["']$/g, '') === 'S2V Public Display') displayFaces.push({ family: face.family, status: face.status, weight: face.weight })
-      })
+      const ui = Array.from(document.querySelectorAll('.s2v-home h1, .s2v-public-home-login, .s2v-home-primary-link'))
       return {
-        headings: displayHeadings.map((element) => ({ text: element.textContent, family: firstFamily(element) })),
-        reading: reading.map((element) => ({ text: element.textContent, family: firstFamily(element) })),
-        displayFaces,
-        headlineLoaded: document.fonts.check('500 40px "S2V Public Display"', '一句话，一个镜头。'),
+        ui: ui.map((element) => ({ text: element.textContent, family: firstFamily(element) })),
+        headlineLoaded: document.fonts.check('500 40px "Source Han Sans SC"', '一句话，一个镜头。'),
       }
     })
-    expect(typography.headings).toHaveLength(1)
-    for (const heading of typography.headings) expect(heading.family, `Artistic heading: ${heading.text}`).toBe('S2V Public Display')
-    expect(typography.reading.length).toBeGreaterThanOrEqual(2)
-    for (const item of typography.reading) expect(item.family, `Reading/control text: ${item.text}`).toBe('Source Han Sans SC')
-    expect(typography.displayFaces.some((face) => face.status === 'loaded' && face.weight === '500')).toBe(true)
+    expect(typography.ui.length).toBeGreaterThanOrEqual(3)
+    for (const item of typography.ui) expect(item.family, `UI text: ${item.text}`).toBe('Source Han Sans SC')
     expect(typography.headlineLoaded).toBe(true)
     const origin = new URL(page.url()).origin
     expect(fontResponses.length).toBeGreaterThan(0)

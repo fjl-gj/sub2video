@@ -41,7 +41,7 @@
 .s2v-home-hero h1 {
   margin: 0;
   color: rgb(var(--s2v-ink));
-  font-family: var(--s2v-font-public-display), var(--s2v-font-reading), sans-serif;
+  font-family: var(--s2v-font-reading);
   font-size: 64px;
   line-height: 80px;
   font-weight: 500;

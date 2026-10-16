@@ -22,7 +22,7 @@ Homepage title: 64/80px desktop, 72/90px at 1920px and above, 40/52px mobile, 34
 
 The user's follow-up keeps the headline and primary **开始创作** action together on the right foreground axis (above the three mode rows). Mode rows sit near the bottom of the film; the footer shares the same outer gutters. Keep the headline at 48/64px below 1024px, 40/52px on phones and 34/46px on narrow or short phones; other approved scales remain.
 
-Public H1 uses the self-hosted `S2V Public Display` Medium (500) web subset derived from LXGW WenKai v1.522. Navigation, body, labels, mode rows and actions use Source Han Sans SC; the Inter wordmark retains its brand role. Apply these families through `--s2v-font-public-display` and `--s2v-font-reading`; do not change workspace or authentication typography. Font source, subset coverage, hashes and SIL OFL license are documented under `frontend/public/fonts/`.
+Public and workspace UI both use Source Han Sans SC via `--s2v-font-reading` (2026-10-16 unify). `--s2v-font-public-display` aliases the same stack so older references stay compatible. The Inter wordmark and JetBrains Mono money/ID faces remain exceptions. Self-hosted font files under `frontend/public/fonts/` stay available; the former WenKai-derived public display file is no longer required for live UI.
 
 The homepage has no playback, pause or retry controls/captions. It plays muted video automatically after load/idle on eligible desktops, retains the poster on phones, reduced-motion/data-saving settings or playback failure, pauses offscreen/hidden, and resumes only while eligible. Genuine media failure must not trigger repeated requests. Login/registration keep their existing playback controls. Removing the homepage pause action is the user's explicit visual requirement; do not claim full conformance with continuous-animation pause-control accessibility criteria.
 
@@ -62,7 +62,7 @@ Use neutral surfaces, fine borders, little or no shadow. No ornamental neon grad
 
 ## Typography and layout
 
-- Source Han Sans SC for reading; Inter for the wordmark; JetBrains Mono selectively for money and IDs.
+- Source Han Sans SC for all UI reading and headings; Inter for the wordmark only; JetBrains Mono selectively for money and IDs.
 - Keep self-hosted fonts under frontend/public/fonts. Use existing system CJK fallbacks when a subset lacks a character.
 - Page title: 25px / 500 on desktop, 22px on mobile. Section title: 15–16px / 500.
 - Main controls and reading text: 13–14px; auxiliary labels: 11–12px. Avoid long text at 10px.

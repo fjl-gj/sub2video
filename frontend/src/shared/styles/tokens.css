@@ -66,7 +66,8 @@
 
 :root {
   --s2v-font-reading: 'Source Han Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI', sans-serif;
-  --s2v-font-public-display: 'S2V Public Display', var(--s2v-font-reading);
+  /* Public headlines share the same reading face after the 2026-10-16 global unify. */
+  --s2v-font-public-display: var(--s2v-font-reading);
   --s2v-canvas: 245 246 244;
   --s2v-surface: 255 255 255;
   --s2v-ink: 37 44 38;
@@ -130,7 +131,7 @@
     height: 100%;
     color: rgb(var(--s2v-body));
     background: rgb(var(--s2v-canvas) / 0.7);
-    font-family: 'Source Han Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
+    font-family: var(--s2v-font-reading);
     font-size: 16px;
     line-height: 1.6;
     font-optical-sizing: auto;
@@ -139,11 +140,9 @@
   body:has(.s2v-shell) { height: 100dvh; overflow: hidden; }
   #app:has(.s2v-shell),
   #app:has(.s2v-shell) > [data-surface] { height: 100%; min-height: 0; }
-  [data-surface='client'] {
-    font-family: 'Source Han Sans SC', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Segoe UI Variable Text', 'Segoe UI', sans-serif;
-  }
+  [data-surface='client'],
   [data-surface='admin'] {
-    font-family: 'Source Han Sans SC', 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
+    font-family: var(--s2v-font-reading);
   }
   button, input, textarea, select { font: inherit; }
   button { min-width: 0; cursor: pointer; }

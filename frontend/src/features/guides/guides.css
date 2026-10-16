@@ -1,5 +1,5 @@
 .s2v-public { min-height: 100dvh; font-family: var(--s2v-font-reading); color: rgb(var(--s2v-body)); background: rgb(var(--s2v-canvas)); }
-.s2v-public :is(h1, h2) { font-family: var(--s2v-font-public-display); font-synthesis: none; }
+.s2v-public :is(h1, h2) { font-family: var(--s2v-font-reading); font-synthesis: none; }
 .s2v-public-header { min-height: 76px; padding: 16px max(var(--s2v-layout-gutter), calc((100% - var(--s2v-layout-max)) / 2)); display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 32px; border-bottom: 1px solid rgb(var(--s2v-line)); }
 .s2v-public-header > a:first-child { justify-self: start; }
 .s2v-public-header > nav { display: flex; align-items: center; gap: 26px; font-size: 13px; color: rgb(var(--s2v-muted)); }
