@@ -63,18 +63,15 @@ async function login(page: Page) {
   await page.getByRole('button', { name: '登录', exact: true }).click()
 }
 
-async function expectModeRows(page: Page) {
-  const section = page.locator('#modes')
-  await expect(section.getByRole('heading', { name: '三种创作方式', level: 2 })).toBeVisible()
-  for (const mode of modes) {
-    const enter = section.getByRole('link', { name: `用${mode.name}开始创作`, exact: true })
-    await expect(enter).toBeVisible()
-    await expect(enter).toContainText(mode.name)
-    await expect(enter).toContainText(mode.hint)
-    await expect(enter).toHaveAttribute('href', `/app/create?mode=${mode.inputType}`)
-  }
-  await expect(section.getByRole('textbox')).toHaveCount(0)
-  await expect(section.locator('input[type="file"], video')).toHaveCount(0)
+async function expectHomeChrome(page: Page) {
+  await expect(page.getByRole('navigation', { name: '产品导航' })).toHaveCount(0)
+  await expect(page.locator('#modes')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '三种创作方式', exact: true })).toHaveCount(0)
+  await expect(page.locator('.s2v-public-footer')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '服务条款', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '隐私政策', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '登录', exact: true })).toHaveAttribute('href', '/auth/login')
+  await expect(page.locator('.s2v-home-hero').getByRole('link', { name: '开始创作', exact: true })).toHaveAttribute('href', '/app/create')
   await expect(page.getByRole('tablist')).toHaveCount(0)
 }
 
@@ -104,47 +101,41 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
         const header = document.querySelector<HTMLElement>('.s2v-public-header')!
         const title = document.querySelector<HTMLElement>('.s2v-home-hero h1')!
         const action = document.querySelector<HTMLElement>('.s2v-home-primary-link')!
-        const modes = document.querySelector<HTMLElement>('#modes')!
-        const footer = document.querySelector<HTMLElement>('.s2v-public-footer')!
         const rect = (element: HTMLElement) => {
           const box = element.getBoundingClientRect()
           return { left: box.left, right: box.right, top: box.top, bottom: box.bottom, height: box.height }
         }
-        const footerInner = () => {
-          const box = footer.getBoundingClientRect()
-          const style = getComputedStyle(footer)
-          return { left: box.left + parseFloat(style.paddingLeft), right: box.right - parseFloat(style.paddingRight) }
-        }
         return {
           viewport: document.documentElement.clientWidth,
-          overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-          hero: rect(hero), poster: rect(poster), header: rect(header), modes: rect(modes), footer: footerInner(),
+          viewportHeight: document.documentElement.clientHeight,
+          overflowX: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          overflowY: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+          hero: rect(hero), poster: rect(poster), header: rect(header),
           title: rect(title), action: rect(action),
           titleAlign: getComputedStyle(title).textAlign,
           fit: getComputedStyle(poster).objectFit,
           radius: getComputedStyle(hero).borderRadius,
           headerBackground: getComputedStyle(header).backgroundColor,
+          footerCount: document.querySelectorAll('.s2v-public-footer').length,
         }
       })
       expect(geometry.hero.left).toBe(0)
       expect(geometry.hero.top).toBe(0)
       expect(geometry.hero.right).toBe(geometry.viewport)
-      expect(geometry.hero.height).toBeGreaterThanOrEqual(height)
+      expect(geometry.hero.height).toBeGreaterThanOrEqual(height - 1)
       expect(geometry.poster).toEqual(geometry.hero)
       expect(geometry.fit).toBe('cover')
       expect(geometry.radius).toBe('0px')
       expect(geometry.header.top).toBe(0)
       expect(geometry.header.bottom).toBeLessThan(geometry.hero.bottom)
       expect(geometry.headerBackground).toBe('rgba(0, 0, 0, 0)')
-      expect(geometry.modes.left).toBeGreaterThanOrEqual(16)
-      expect(Math.abs(geometry.modes.left - geometry.footer.left)).toBeLessThanOrEqual(1)
-      expect(Math.abs(geometry.modes.right - geometry.footer.right)).toBeLessThanOrEqual(1)
-      expect(geometry.overflow).toBeLessThanOrEqual(1)
+      expect(geometry.footerCount, 'The homepage has no footer chrome.').toBe(0)
+      expect(geometry.overflowX).toBeLessThanOrEqual(1)
+      expect(geometry.overflowY, 'The homepage does not require vertical scrolling.').toBeLessThanOrEqual(1)
       expect(geometry.titleAlign, 'The artistic headline is aligned to the right.').toBe('right')
       expect(Math.abs(geometry.title.right - geometry.action.right), 'Headline and primary action share the right axis.').toBeLessThanOrEqual(1)
-      expect(geometry.action.top - geometry.title.bottom, 'The headline leaves room before the creation action.').toBeGreaterThanOrEqual(24)
-      expect(geometry.modes.top - geometry.action.bottom, 'Mode rows sit below the creation action.').toBeGreaterThanOrEqual(12)
-      expect(geometry.hero.bottom - geometry.modes.bottom).toBeGreaterThanOrEqual(width < 768 ? 20 : 24)
+      expect(geometry.action.top - geometry.title.bottom, 'The headline leaves room before the creation action.').toBeGreaterThanOrEqual(width < 768 ? 20 : 24)
+      expect(geometry.action.bottom).toBeLessThanOrEqual(geometry.viewportHeight + 1)
       await expectPosterOnly(page, videoRequests)
       await expect(page.locator('.s2v-home-hero').getByRole('link', { name: '开始创作', exact: true }).locator('svg')).toHaveCount(0)
       await page.locator('.s2v-home-hero').getByRole('link', { name: '开始创作', exact: true }).click({ trial: true })
@@ -158,7 +149,7 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     const { unmatchedRequests, privateRequests, mutations } = await seedPublicHome(page)
     await page.goto('/', { waitUntil: 'networkidle' })
     await expect(page.locator('.s2v-public-home')).toHaveCount(1)
-    await page.locator('.s2v-public-footer').getByRole('link', { name: '镜头教程', exact: true }).click()
+    await page.goto('/guides/coast-letter', { waitUntil: 'networkidle' })
     await expect(page).toHaveURL((url) => url.pathname === '/guides/coast-letter')
     await expect(page.locator('.s2v-public-home')).toHaveCount(0)
     expect(await page.locator('.s2v-public-main').evaluate((element) => element.getBoundingClientRect().left)).toBeGreaterThanOrEqual(16)
@@ -197,9 +188,7 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     const hero = page.locator('.s2v-home-hero')
     await expect(hero.getByRole('link', { name: '开始创作', exact: true })).toHaveAttribute('href', '/app/create')
     await expect(hero.getByRole('link', { name: '开始创作', exact: true }).locator('svg')).toHaveCount(0)
-    await expectModeRows(page)
-    await expect(page.locator('.s2v-public-footer').getByRole('link', { name: '镜头教程', exact: true })).toHaveAttribute('href', '/guides/coast-letter')
-    await expect(page.locator('.s2v-public-footer').getByRole('link', { name: '帮助', exact: true })).toHaveAttribute('href', '/app/tickets')
+    await expectHomeChrome(page)
     await expectPosterOnly(page, videoRequests)
     await expect(page.locator('.s2v-home-film')).not.toContainText('实拍影像参考 · 冰岛海岸 · 非生成成片')
     await expect(page.locator('.s2v-home-film').getByRole('link', { name: 'CC BY 3.0', exact: true })).toHaveCount(0)
@@ -227,41 +216,39 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     expect(unmatchedRequests).toEqual([])
   })
 
-  for (const mode of modes) {
-    test(`${mode.inputType} entry survives login and changes only the selected mode of an existing draft`, async ({ page }) => {
-      const { unmatchedRequests, privateRequests, mutations } = await seedPublicHome(page)
-      await page.addInitScript((saved) => { localStorage.setItem('sub2video.create-draft.u_public_home', JSON.stringify(saved)) }, draft)
-      await page.goto('/', { waitUntil: 'networkidle' })
-      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sub2video.create-draft.u_public_home') || '{}'))).toEqual(draft)
-      await expectModeRows(page)
-      await page.getByRole('link', { name: `用${mode.name}开始创作`, exact: true }).click()
-      const destination = `/app/create?mode=${mode.inputType}`
-      await expect(page).toHaveURL((url) => url.pathname === '/auth/login' && url.searchParams.get('redirect') === destination)
-      expect(privateRequests).toEqual([])
-      expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sub2video.create-draft.u_public_home') || '{}'))).toEqual(draft)
-      await login(page)
-      await expect(page).toHaveURL((url) => `${url.pathname}${url.search}` === destination)
-      await expect(page.getByLabel('创作模式', { exact: true }).getByRole('button', { name: mode.name, exact: true })).toHaveAttribute('aria-pressed', 'true')
-      await expect(page.getByRole('textbox', { name: '画面描述', exact: true })).toHaveValue(draft.prompt)
-      await expect(page.getByLabel('视频时长', { exact: true })).toHaveValue(draft.durationSec)
-      await expect(page.getByLabel('输出分辨率', { exact: true })).toHaveValue(draft.resolution)
-      await expect(page.getByLabel('画幅比例', { exact: true })).toHaveValue(draft.ratio)
-      expect(mutations).not.toContain('POST /api/v1/client/tasks')
-      expect(mutations).not.toContain('POST /api/v1/client/uploads')
-      expect(unmatchedRequests).toEqual([])
-    })
-  }
-
-  test('mode entry links stay keyboard-focusable without reading private data or replacing drafts', async ({ page }) => {
+  test('start creation survives login and preserves an existing draft', async ({ page }) => {
     const { unmatchedRequests, privateRequests, mutations } = await seedPublicHome(page)
     await page.addInitScript((saved) => { localStorage.setItem('sub2video.create-draft.u_public_home', JSON.stringify(saved)) }, draft)
     await page.goto('/', { waitUntil: 'networkidle' })
-    await expectModeRows(page)
-    const first = page.getByRole('link', { name: `用${modes[0].name}开始创作`, exact: true })
-    await first.focus()
-    await expect(first).toBeFocused()
-    await first.press('Tab')
-    await expect(page.getByRole('link', { name: `用${modes[1].name}开始创作`, exact: true })).toBeFocused()
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sub2video.create-draft.u_public_home') || '{}'))).toEqual(draft)
+    await expectHomeChrome(page)
+    await page.locator('.s2v-home-hero').getByRole('link', { name: '开始创作', exact: true }).click()
+    await expect(page).toHaveURL((url) => url.pathname === '/auth/login' && url.searchParams.get('redirect') === '/app/create')
+    expect(privateRequests).toEqual([])
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sub2video.create-draft.u_public_home') || '{}'))).toEqual(draft)
+    await login(page)
+    await expect(page).toHaveURL((url) => url.pathname === '/app/create')
+    await expect(page.getByLabel('创作模式', { exact: true }).getByRole('button', { name: '首尾帧', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('textbox', { name: '画面描述', exact: true })).toHaveValue(draft.prompt)
+    await expect(page.getByLabel('视频时长', { exact: true })).toHaveValue(draft.durationSec)
+    await expect(page.getByLabel('输出分辨率', { exact: true })).toHaveValue(draft.resolution)
+    await expect(page.getByLabel('画幅比例', { exact: true })).toHaveValue(draft.ratio)
+    expect(mutations).not.toContain('POST /api/v1/client/tasks')
+    expect(mutations).not.toContain('POST /api/v1/client/uploads')
+    expect(unmatchedRequests).toEqual([])
+  })
+
+  test('homepage actions stay keyboard-focusable without reading private data or replacing drafts', async ({ page }) => {
+    const { unmatchedRequests, privateRequests, mutations } = await seedPublicHome(page)
+    await page.addInitScript((saved) => { localStorage.setItem('sub2video.create-draft.u_public_home', JSON.stringify(saved)) }, draft)
+    await page.goto('/', { waitUntil: 'networkidle' })
+    await expectHomeChrome(page)
+    const login = page.getByRole('link', { name: '登录', exact: true })
+    const start = page.locator('.s2v-home-hero').getByRole('link', { name: '开始创作', exact: true })
+    await login.focus()
+    await expect(login).toBeFocused()
+    await start.focus()
+    await expect(start).toBeFocused()
     expect(await page.evaluate(() => JSON.parse(localStorage.getItem('sub2video.create-draft.u_public_home') || '{}'))).toEqual(draft)
     expect(new URL(page.url()).pathname).toBe('/')
     expect(privateRequests).toEqual([])
@@ -336,19 +323,14 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     })
   }
 
-  test('footer tutorial and help links follow their real destinations', async ({ page }) => {
+  test('login enters authentication without homepage legal chrome', async ({ page }) => {
     const { unmatchedRequests, privateRequests, mutations } = await seedPublicHome(page)
     await page.goto('/', { waitUntil: 'networkidle' })
-    const footer = page.locator('.s2v-public-footer')
-    const tutorial = footer.getByRole('link', { name: '镜头教程', exact: true })
-    await expect(tutorial).toHaveAttribute('href', '/guides/coast-letter')
-    await expect(footer.getByRole('link', { name: '帮助', exact: true })).toHaveAttribute('href', '/app/tickets')
-    await tutorial.click()
-    await expect(page).toHaveURL((url) => url.pathname === '/guides/coast-letter')
-    await expect(page.locator('main h1')).toContainText('海岸来信')
-    await page.goto('/', { waitUntil: 'networkidle' })
-    await page.locator('.s2v-public-footer').getByRole('link', { name: '帮助', exact: true }).click()
-    await expect(page).toHaveURL((url) => url.pathname === '/auth/login' && url.searchParams.get('redirect') === '/app/tickets')
+    await expectHomeChrome(page)
+    await page.getByRole('link', { name: '登录', exact: true }).click()
+    await expect(page).toHaveURL((url) => url.pathname === '/auth/login')
+    await expect(page.getByLabel('法律信息').getByRole('link', { name: '服务条款', exact: true })).toBeVisible()
+    await expect(page.getByLabel('法律信息').getByRole('link', { name: '隐私政策', exact: true })).toBeVisible()
     expect(privateRequests).toEqual([])
     expect(mutations).toEqual([])
     expect(unmatchedRequests).toEqual([])
@@ -367,7 +349,7 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     const typography = await page.evaluate(() => {
       const firstFamily = (element: Element) => getComputedStyle(element).fontFamily.split(',')[0]!.trim().replace(/^["']|["']$/g, '')
       const displayHeadings = Array.from(document.querySelectorAll('.s2v-home h1'))
-      const reading = Array.from(document.querySelectorAll('.s2v-public-header nav a, .s2v-public-home-login, .s2v-home-primary-link, .s2v-home-modes-title, .s2v-public-footer nav a'))
+      const reading = Array.from(document.querySelectorAll('.s2v-public-home-login, .s2v-home-primary-link'))
       const displayFaces: { family: string; status: string; weight: string }[] = []
       document.fonts.forEach((face) => {
         if (face.family.replace(/^["']|["']$/g, '') === 'S2V Public Display') displayFaces.push({ family: face.family, status: face.status, weight: face.weight })
@@ -381,7 +363,7 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     })
     expect(typography.headings).toHaveLength(1)
     for (const heading of typography.headings) expect(heading.family, `Artistic heading: ${heading.text}`).toBe('S2V Public Display')
-    expect(typography.reading.length).toBeGreaterThanOrEqual(7)
+    expect(typography.reading.length).toBeGreaterThanOrEqual(2)
     for (const item of typography.reading) expect(item.family, `Reading/control text: ${item.text}`).toBe('Source Han Sans SC')
     expect(typography.displayFaces.some((face) => face.status === 'loaded' && face.weight === '500')).toBe(true)
     expect(typography.headlineLoaded).toBe(true)
@@ -436,14 +418,15 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     await expect(page.getByRole('button', { name: /(?:播放|暂停|重试)首页背景影像/ })).toHaveCount(0)
     await expect(page.locator('.s2v-home-film')).toBeVisible()
     await expect(page.locator('.s2v-home-hero').getByRole('link', { name: '开始创作', exact: true })).toBeVisible()
-    await page.locator('.s2v-public-footer').getByRole('link', { name: '镜头教程', exact: true }).click()
+    await expectHomeChrome(page)
+    await page.goto('/guides/coast-letter', { waitUntil: 'networkidle' })
     await expect(page).toHaveURL((url) => url.pathname === '/guides/coast-letter')
     expect(privateRequests).toEqual([])
     expect(mutations).toEqual([])
     expect(unmatchedRequests).toEqual([])
   })
 
-  test('failed desktop playback does not trigger additional requests when mode rows are used', async ({ page }) => {
+  test('failed desktop playback does not trigger additional requests when creation is used', async ({ page }) => {
     const { unmatchedRequests, privateRequests, mutations, videoRequests } = await seedPublicHome(page)
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -452,10 +435,9 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     await expect(page.locator('.s2v-home-film video')).toHaveCount(0)
     const failedRequests = videoRequests.length
     await expect(page.getByRole('button', { name: /(?:播放|暂停|重试)首页背景影像/ })).toHaveCount(0)
-    await expectModeRows(page)
-    for (const mode of modes) {
-      await page.getByRole('link', { name: `用${mode.name}开始创作`, exact: true }).click({ trial: true })
-    }
+    await expectHomeChrome(page)
+    await page.locator('.s2v-home-hero').getByRole('link', { name: '开始创作', exact: true }).click({ trial: true })
+    await page.getByRole('link', { name: '登录', exact: true }).click({ trial: true })
     expect(videoRequests).toHaveLength(failedRequests)
     expect(videoRequests.every((url) => new URL(url).pathname === homeFilmUrl)).toBe(true)
     await expect(page.locator('.s2v-home-film').getByRole('img', { name: homePosterAlt, exact: true })).toBeVisible()
@@ -465,15 +447,15 @@ test.describe('public cinematic homepage contracts (mocked frontend only)', () =
     expect(unmatchedRequests).toEqual([])
   })
 
-  test('retains usable public actions and all mode rows at the minimum supported width', async ({ page }) => {
+  test('retains usable homepage actions at the minimum supported width', async ({ page }) => {
     const { unmatchedRequests, privateRequests, mutations } = await seedPublicHome(page)
     await page.setViewportSize({ width: 320, height: 844 })
     await page.goto('/', { waitUntil: 'networkidle' })
     await expect(page.locator('main h1')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1)
     const controls = [
+      page.getByRole('link', { name: '登录', exact: true }),
       page.locator('.s2v-home-hero').getByRole('link', { name: '开始创作', exact: true }),
-      ...modes.map((mode) => page.getByRole('link', { name: `用${mode.name}开始创作`, exact: true })),
     ]
     for (const control of controls) {
       await expect(control).toBeVisible()

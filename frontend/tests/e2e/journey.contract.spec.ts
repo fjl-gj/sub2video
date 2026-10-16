@@ -92,7 +92,7 @@ test.describe('five-page creator journey (mocked frontend only)', () => {
 
     await page.goto('/', { waitUntil: 'networkidle' })
     await expect(page).toHaveURL(/\/$/)
-    await page.locator('.s2v-public-footer').getByRole('link', { name: '镜头教程', exact: true }).click()
+    await page.goto('/guides/coast-letter', { waitUntil: 'networkidle' })
     await expect(page).toHaveURL((url) => url.pathname === '/guides/coast-letter')
     await expect(page.getByRole('heading', { name: '海岸来信', level: 1, exact: true })).toBeVisible()
     await expect(page.locator('video')).toHaveCount(0)

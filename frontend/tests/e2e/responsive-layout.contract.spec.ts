@@ -124,24 +124,16 @@ async function expectReachable(page: Page, control: Locator) {
   await control.click({ trial: true })
 }
 
-async function expectHomeModeRows(page: Page, width: number) {
-  const rows = page.locator('.s2v-home-mode-row')
-  await expect(rows).toHaveCount(3)
-  for (const mode of modes) {
-    const entry = page.getByRole('link', { name: `用${mode.name}开始创作`, exact: true })
-    await expect(entry).toHaveAttribute('href', `/app/create?mode=${mode.inputType}`)
-    await expectReachable(page, entry)
-    expect((await rect(entry)).height, 'Every mode entry has a usable touch target.').toBeGreaterThanOrEqual(44)
-  }
-  if (width >= 768) {
-    const boxes = await Promise.all([0, 1, 2].map((index) => rect(rows.nth(index))))
-    expect(Math.abs(boxes[0]!.top - boxes[1]!.top), 'Desktop mode rows share one horizontal band.').toBeLessThanOrEqual(2)
-    expect(Math.abs(boxes[1]!.top - boxes[2]!.top)).toBeLessThanOrEqual(2)
-  } else {
-    const boxes = await Promise.all([0, 1, 2].map((index) => rect(rows.nth(index))))
-    expect(boxes[0]!.bottom, 'Phone mode rows stack vertically.').toBeLessThanOrEqual(boxes[1]!.top + 1)
-    expect(boxes[1]!.bottom).toBeLessThanOrEqual(boxes[2]!.top + 1)
-  }
+async function expectHomeChrome(page: Page) {
+  await expect(page.getByRole('navigation', { name: '产品导航' })).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '三种创作方式', exact: true })).toHaveCount(0)
+  await expect(page.locator('#modes')).toHaveCount(0)
+  await expect(page.locator('.s2v-public-footer')).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '服务条款', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '隐私政策', exact: true })).toHaveCount(0)
+  const login = page.getByRole('link', { name: '登录', exact: true })
+  await expect(login).toHaveAttribute('href', '/auth/login')
+  await expectReachable(page, login)
   await expectNoHorizontalOverflow(page)
 }
 
@@ -157,25 +149,20 @@ test.describe('Responsive geometry with mocked display data', () => {
       const { unmatchedRequests } = await seedSurfaceData(page)
       await page.goto('/', { waitUntil: 'networkidle' })
       await expect(page.getByRole('heading', { level: 1, name: '一句话，一个镜头。', exact: true })).toBeVisible()
-      await expect(page.getByRole('heading', { name: '三种创作方式', exact: true })).toBeVisible()
       await page.evaluate(() => document.fonts.ready)
 
       const hero = await rect(page.locator('.s2v-home-hero'))
-      const modesFrame = await rect(page.locator('#modes'))
-      const footer = await page.locator('.s2v-public-footer').evaluate((element) => {
-        const box = element.getBoundingClientRect()
-        const style = getComputedStyle(element)
-        return { left: box.left + parseFloat(style.paddingLeft), right: box.right - parseFloat(style.paddingRight) }
-      })
-      expect(Math.abs(modesFrame.left - footer.left), 'Creation modes and footer share the foreground left axis.').toBeLessThanOrEqual(2)
-      expect(Math.abs(modesFrame.right - footer.right), 'Creation modes and footer share the foreground right axis.').toBeLessThanOrEqual(2)
+      const action = await rect(page.getByRole('link', { name: '开始创作', exact: true }))
       const documentWidth = await page.evaluate(() => document.documentElement.clientWidth)
-      expect(Math.abs(modesFrame.left - (documentWidth - modesFrame.right)), 'Public foreground has equal outer gutters.').toBeLessThanOrEqual(2)
+      const documentHeight = await page.evaluate(() => document.documentElement.clientHeight)
       expect(hero.left, 'The film background has no foreground gutter.').toBe(0)
       expect(hero.right).toBe(documentWidth)
+      expect(hero.height, 'The homepage film fills one viewport without a second scroll section.').toBeGreaterThanOrEqual(documentHeight - 1)
+      expect(action.bottom, 'The primary action stays inside the first viewport.').toBeLessThanOrEqual(documentHeight + 1)
+      expect(await page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight), 'The homepage does not require vertical scrolling.').toBeLessThanOrEqual(1)
       if (width === 1920) expect(hero.width, 'The desktop presentation uses the wide screen.').toBeGreaterThanOrEqual(1600)
       await expectReachable(page, page.getByRole('link', { name: '开始创作', exact: true }))
-      await expectHomeModeRows(page, width)
+      await expectHomeChrome(page)
       expect(unmatchedRequests, 'Layout checks cannot silently call a live backend.').toEqual([])
       if (width === 390 || width === 1920) {
         // Reviewable viewport baseline with the deterministic display fixtures

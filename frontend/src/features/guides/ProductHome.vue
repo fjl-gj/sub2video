@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import ProductHeroFilm from './ProductHeroFilm.vue'
-import ProductModeShowcase from './ProductModeShowcase.vue'
 import './home.css'
 </script>
 
@@ -12,7 +11,6 @@ import './home.css'
         <h1 id="product-home-title">一句话，一个镜头。</h1>
         <RouterLink to="/app/create" class="s2v-home-primary-link">开始创作</RouterLink>
       </div>
-      <ProductModeShowcase />
     </section>
   </div>
 </template>
