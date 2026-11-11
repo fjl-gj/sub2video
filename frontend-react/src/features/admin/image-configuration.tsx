@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, ChevronDown, Pencil, Plus, Power, RefreshCw, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PageError } from '@/components/page-shell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { api } from '@/lib/api'
 import { Check, Choice, Field, SaveFooter, splitValues } from './form-controls'
@@ -13,6 +14,10 @@ import type { ImageModelSettings, ImageSettings } from './contracts'
 type Props = {
   onBusyChange: (busy: boolean) => void
   onTitleChange: (title: string | null) => void
+}
+
+function ImageModelActions({ model, disabled, onEdit, onToggle }: { model: ImageModelSettings; disabled: boolean; onEdit: () => void; onToggle: () => void }) {
+  return <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" size="sm" variant="outline" disabled={disabled} aria-label={`图片模型 ${model.id} 的设置`}>设置<ChevronDown /></Button></DropdownMenuTrigger><DropdownMenuContent align="end"><DropdownMenuItem className="max-md:min-h-11" onSelect={onEdit}><Pencil />编辑模型与售价</DropdownMenuItem><DropdownMenuItem className="max-md:min-h-11" onSelect={onToggle}><Power />{model.enabled ? '停用模型' : '启用模型'}</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
 }
 
 export function ImageConfigurationPanel({ onBusyChange, onTitleChange }: Props) {
@@ -76,8 +81,8 @@ function ImageSettingsForm({ value, onBusyChange, onTitleChange, reload }: Props
       <Field label="Image API 地址" htmlFor="image-base-url"><Input id="image-base-url" type="url" value={baseUrl} placeholder="https://服务地址/v1" disabled={mutation.isPending} onChange={event => { setBaseUrl(event.target.value); setConfirmed(false) }} /></Field>
       <Field label="Image API 密钥" htmlFor="image-api-key" hint={requiresNewKey ? '接口地址已修改，请重新输入对应接口的密钥。' : value.apiKeyConfigured ? '已配置，留空保持。' : '尚未配置。'}><Input id="image-api-key" type="password" autoComplete="new-password" value={apiKey} disabled={mutation.isPending} placeholder={requiresNewKey ? '填写新接口的密钥' : value.apiKeyConfigured ? '留空保持现有密钥' : '填写服务端调用密钥'} onChange={event => { setApiKey(event.target.value); setConfirmed(false) }} /></Field>
       <Check label="开放客户端图片生成" checked={enabled} disabled={mutation.isPending} onChange={next => { setEnabled(next); setConfirmed(false) }} />
-      <div className="admin-panel admin-image-model-table"><Table density="compact"><TableHeader><TableRow><TableHead>图片模型</TableHead><TableHead>状态</TableHead><TableHead>售价</TableHead><TableHead className="text-end">操作</TableHead></TableRow></TableHeader><TableBody>{models.map(model => <TableRow key={model.id}><TableCell className="admin-image-model-name"><p className="admin-record-title">{model.name}</p><p className="admin-record-meta">{model.id}</p></TableCell><TableCell>{model.enabled ? '启用' : '停用'}</TableCell><TableCell>{model.prices.length ? `${model.prices.length} 组` : '未设置'}</TableCell><TableCell className="text-end"><Button type="button" size="icon-sm" variant="ghost" disabled={mutation.isPending} aria-label={`编辑图片模型 ${model.id}`} onClick={() => editModel(model.id)}><Pencil /></Button></TableCell></TableRow>)}</TableBody></Table></div>
-      <div className="admin-panel admin-image-model-cards" role="list" aria-label="图片模型">{models.map(model => <div className="admin-image-model-row" key={model.id} role="listitem"><div className="admin-image-model-name"><p className="admin-record-title">{model.name}</p><p className="admin-record-meta">{model.id}</p><div className="admin-image-model-meta"><span>{model.enabled ? '启用' : '停用'}</span><span>{model.prices.length ? `${model.prices.length} 组售价` : '售价未设置'}</span></div></div><Button type="button" size="icon-sm" variant="ghost" disabled={mutation.isPending} aria-label={`编辑图片模型 ${model.id}`} onClick={() => editModel(model.id)}><Pencil /></Button></div>)}</div>
+      <div className="admin-panel admin-image-model-table"><Table density="compact"><TableHeader><TableRow><TableHead>图片模型</TableHead><TableHead>状态</TableHead><TableHead>售价</TableHead><TableHead className="text-end">操作</TableHead></TableRow></TableHeader><TableBody>{models.map(model => <TableRow key={model.id}><TableCell className="admin-image-model-name"><p className="admin-record-title">{model.name}</p><p className="admin-record-meta">{model.id}</p></TableCell><TableCell>{model.enabled ? '启用' : '停用'}</TableCell><TableCell>{model.prices.length ? `${model.prices.length} 组` : '未设置'}</TableCell><TableCell className="text-end"><ImageModelActions model={model} disabled={mutation.isPending} onEdit={() => editModel(model.id)} onToggle={() => { changeModel({ ...model, enabled: !model.enabled }); editModel(model.id) }} /></TableCell></TableRow>)}</TableBody></Table></div>
+      <div className="admin-panel admin-image-model-cards" role="list" aria-label="图片模型">{models.map(model => <div className="admin-image-model-row" key={model.id} role="listitem"><div className="admin-image-model-name"><p className="admin-record-title">{model.name}</p><p className="admin-record-meta">{model.id}</p><div className="admin-image-model-meta"><span>{model.enabled ? '启用' : '停用'}</span><span>{model.prices.length ? `${model.prices.length} 组售价` : '售价未设置'}</span></div></div><ImageModelActions model={model} disabled={mutation.isPending} onEdit={() => editModel(model.id)} onToggle={() => { changeModel({ ...model, enabled: !model.enabled }); editModel(model.id) }} /></div>)}</div>
     </>}
     {enabled && (!baseUrl.trim() || (!value.apiKeyConfigured && !apiKey.trim())) && <p className="admin-form-error" role="alert">开放图片生成前，请配置 API 地址与密钥。</p>}
     {enabled && !models.some(model => model.enabled && model.prices.length > 0) && <p className="admin-form-error" role="alert">请启用至少一个已设置售价的图片模型。</p>}

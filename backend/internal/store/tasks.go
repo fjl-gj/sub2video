@@ -342,14 +342,17 @@ VALUES ($1, $2, 'task_charge', $3, $4, 'task', $5, $6)`,
 }
 
 func (s *Store) ListTasks(ctx context.Context, userID int64, statusCNFilter string, page, pageSize int) ([]Task, int, map[string]int, error) {
-	return s.ListTasksMatching(ctx, userID, statusCNFilter, page, pageSize, "")
+	return s.ListTasksMatching(ctx, userID, statusCNFilter, page, pageSize, "", "")
 }
 
-func (s *Store) ListTasksMatching(ctx context.Context, userID int64, statusCNFilter string, page, pageSize int, keyword string) ([]Task, int, map[string]int, error) {
+func (s *Store) ListTasksMatching(ctx context.Context, userID int64, statusCNFilter string, page, pageSize int, keyword, kind string) ([]Task, int, map[string]int, error) {
+	if err := ValidateTaskKindFilter(kind); err != nil {
+		return nil, 0, nil, err
+	}
 	keyword = strings.TrimSpace(keyword)
-	const filter = `WHERE user_id=$1 AND ($2='' OR STRPOS(LOWER(public_id),LOWER($2))>0 OR STRPOS(LOWER(title),LOWER($2))>0)`
+	const filter = `WHERE user_id=$1 AND ($2='' OR STRPOS(LOWER(public_id),LOWER($2))>0 OR STRPOS(LOWER(title),LOWER($2))>0) AND ($3='' OR task_kind=$3)`
 	counts := map[string]int{"全部": 0, "排队中": 0, "生成中": 0, "已完成": 0, "失败": 0}
-	rows, err := s.Pool.Query(ctx, `SELECT status, COUNT(*) FROM generation_tasks `+filter+` GROUP BY status`, userID, keyword)
+	rows, err := s.Pool.Query(ctx, `SELECT status, COUNT(*) FROM generation_tasks `+filter+` GROUP BY status`, userID, keyword, kind)
 	if err != nil {
 		return nil, 0, nil, err
 	}
@@ -382,17 +385,17 @@ func (s *Store) ListTasksMatching(ctx context.Context, userID int64, statusCNFil
 	query := `SELECT public_id, title, workflow, status, progress, duration_sec, resolution, cost::float8, thumb_url, saved_to_project, completed_at, created_at, updated_at,
 ` + taskClientActionsSQL + `, task_kind
 FROM generation_tasks ` + filter
-	args := []any{userID, keyword}
+	args := []any{userID, keyword, kind}
 	if statusCNFilter != "" && statusCNFilter != "全部" {
-		query += ` AND status = $3`
+		query += ` AND status = $4`
 		args = append(args, statusDB(statusCNFilter))
 	}
 	query += ` ORDER BY updated_at DESC, id DESC`
 
 	countQuery := `SELECT COUNT(*) FROM generation_tasks ` + filter
-	countArgs := []any{userID, keyword}
+	countArgs := []any{userID, keyword, kind}
 	if statusCNFilter != "" && statusCNFilter != "全部" {
-		countQuery += ` AND status = $3`
+		countQuery += ` AND status = $4`
 		countArgs = append(countArgs, statusDB(statusCNFilter))
 	}
 	var total int

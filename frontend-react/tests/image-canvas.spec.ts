@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mockApi } from './fixtures'
+import type { CanvasItem } from '../src/features/image-canvas/types'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64')
-const originalNode = { id: 'node_asset', type: 'image', x: 96, y: 48, width: 256, height: 312, assetId: 'asset_canvas', text: '画布图片' }
+const originalNode: CanvasItem = { id: 'node_asset', type: 'image', x: 96, y: 48, width: 256, height: 312, assetId: 'asset_canvas', text: '画布图片' }
 const finishedTask = {
   id: 'tsk_image_fixture', kind: 'image', title: '海边的咖啡店', prompt: '海边的咖啡店', status: '已完成', progress: 100, cost: .5, projectId: 'prj_1',
   imageParams: { modelId: 'image_flare', modelCode: 'gpt-image-2.6-flare', size: '1024x1024', quality: 'low', count: 1 },
@@ -64,6 +65,7 @@ async function openCanvas(page: Page) {
 }
 
 async function expandComposer(page: Page) {
+  await expect(page.locator('.image-canvas-composer-heading')).toBeVisible()
   const expand = page.getByRole('button', { name: '展开图片创作栏', exact: true })
   if (await expand.isVisible()) await expand.click()
 }
@@ -281,6 +283,162 @@ test('selected canvas actions stay on one desktop row and remain contained on ph
     expect(box.right).toBeLessThanOrEqual(page.viewportSize()!.width)
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width)
+})
+
+test('image model choices show prices, persist the selected model and explain reference incompatibility', async ({ page }) => {
+  const fixture = await mockCanvas(page)
+  await page.route('**/api/v1/client/images/catalog', route => route.fulfill({ json: {
+    available: true, pricingRevision: 'price_1', maxCount: 1, maxReferences: 4,
+    models: ['gpt-image-2', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'].map(id => ({ id, name: id, sizes: ['1024x1024', '1536x1024'], qualities: ['low', 'high'], supportsReference: id === 'gpt-image-2.6-flare', prices: [{ size: '1536x1024', quality: 'low', pricePerImage: .05 }] })),
+  } }))
+  await openCanvas(page)
+  await expandComposer(page)
+  await page.getByRole('combobox', { name: '图片模型', exact: true }).click()
+  await expect(page.getByRole('option')).toHaveCount(5)
+  await expect(page.getByRole('option').first()).toContainText('¥0.05／张')
+  await page.getByRole('option', { name: 'gpt-image-2.6-flare', exact: false }).click()
+  await page.getByLabel('图片描述', { exact: true }).fill('测试模型与参考图')
+  await page.locator('.image-canvas-node-caption').click()
+  await page.getByRole('button', { name: '将图片用作参考', exact: true }).click()
+  await page.getByRole('combobox', { name: '图片模型', exact: true }).click()
+  await page.getByRole('option', { name: 'gpt-image-2.6-sunburst', exact: false }).click()
+  await expect(page.getByText('当前模型仅支持文生图', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeDisabled()
+  await page.getByRole('button', { name: '清空参考图', exact: true }).click()
+  await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeEnabled()
+  await expect.poll(() => fixture.getDocument().draft.modelId).toBe('gpt-image-2.6-sunburst')
+  await expect.poll(() => fixture.getDocument().draft.size).toBe('1536x1024')
+  await page.reload()
+  await expandComposer(page)
+  await expect(page.getByRole('combobox', { name: '图片模型', exact: true })).toContainText('gpt-image-2.6-sunburst')
+  expect(fixture.writes).toEqual([])
+})
+
+test('image parameters offer only priced combinations and reset quality when size changes', async ({ page }) => {
+  await mockCanvas(page)
+  await page.route('**/api/v1/client/images/catalog', route => route.fulfill({ json: {
+    available: true, pricingRevision: 'price_1', maxCount: 1, maxReferences: 4,
+    models: [{ id: 'image_flare', name: 'GPT Image 2.6 Flare', sizes: ['1024x1024', '1536x1024', '1024x1536'], qualities: ['low', 'high', 'auto'], supportsReference: true, prices: [{ size: '1024x1024', quality: 'low', pricePerImage: .05 }, { size: '1536x1024', quality: 'high', pricePerImage: .1 }] }],
+  } }))
+  await openCanvas(page)
+  await expandComposer(page)
+  await page.getByRole('button', { name: '1024 × 1024 · 低', exact: true }).click()
+  await page.getByRole('combobox', { name: '图片尺寸', exact: true }).click()
+  await expect(page.getByRole('option')).toHaveCount(2)
+  await page.getByRole('option', { name: '1536 × 1024', exact: true }).click()
+  await expect(page.getByRole('combobox', { name: '画质', exact: true })).toContainText('高')
+  await page.getByRole('combobox', { name: '画质', exact: true }).click()
+  await expect(page.getByRole('option')).toHaveCount(1)
+  await expect(page.getByRole('option')).toContainText('高')
+})
+
+test('asset import requires confirmation, links the source project and can be reused as reference', async ({ page }) => {
+  const fixture = await mockCanvas(page, { empty: true })
+  await page.route('**/api/v1/client/projects/prj_1/assets?*', route => route.fulfill({ json: { items: [{ id: 'asset_canvas', name: '画布图片.png', type: 'image', url: '/api/v1/client/assets/asset_canvas' }] } }))
+  await page.goto('/app/create/image?project=prj_1&fromAsset=asset_canvas&assetAction=reference')
+  const dialog = page.getByRole('dialog', { name: '将资产用作参考图片', exact: true })
+  await expect(dialog.getByRole('img')).toBeVisible()
+  expect(fixture.getDocument().nodes).toEqual([])
+  await dialog.getByRole('button', { name: '确认用作参考', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  await expect.poll(() => fixture.getDocument().nodes[0]?.assetId).toBe('asset_canvas')
+  await expect.poll(() => fixture.getDocument().nodes[0]?.assetProjectId).toBe('prj_1')
+  await expect(page.getByRole('img', { name: '参考图片 1', exact: true })).toBeVisible()
+  await page.locator('.image-canvas-node-caption').click()
+  await page.getByRole('button', { name: '查看图片所在资产', exact: true }).click()
+  await expect(page).toHaveURL(/\/app\/assets\?project=prj_1&keyword=/)
+  expect(fixture.writes).toEqual([])
+})
+
+test('missing or unowned asset deep links cannot add a canvas image', async ({ page }) => {
+  const fixture = await mockCanvas(page, { empty: true })
+  await page.route('**/api/v1/client/projects/prj_1/assets?*', route => route.fulfill({ json: { items: [] } }))
+  await page.goto('/app/create/image?project=prj_1&fromAsset=asset_other')
+  const dialog = page.getByRole('dialog', { name: '添加资产到画布', exact: true })
+  await expect(dialog.getByRole('alert')).toContainText('这个项目中没有可用的对应图片')
+  await expect(dialog.getByRole('button', { name: '添加到画布', exact: true })).toBeDisabled()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(page).not.toHaveURL(/fromAsset=/)
+  expect(fixture.getDocument().nodes).toEqual([])
+})
+
+test('canvas text can be edited in place and undone without creating another node', async ({ page }) => {
+  const fixture = await mockCanvas(page, { empty: true })
+  await openCanvas(page)
+  await page.getByRole('button', { name: '添加文本', exact: true }).click()
+  await page.getByLabel('文本内容', { exact: true }).fill('第一版提示词')
+  await page.getByRole('button', { name: '添加', exact: true }).click()
+  await page.getByRole('button', { name: '编辑文本', exact: true }).click()
+  await page.getByLabel('文本内容', { exact: true }).fill('修改后的提示词')
+  await page.getByRole('button', { name: '保存文本', exact: true }).click()
+  await expect.poll(() => fixture.getDocument().nodes[0]?.text).toBe('修改后的提示词')
+  expect(fixture.getDocument().nodes).toHaveLength(1)
+  await page.getByRole('button', { name: '撤销画布操作', exact: true }).click()
+  await expect.poll(() => fixture.getDocument().nodes[0]?.text).toBe('第一版提示词')
+  expect(fixture.getDocument().nodes).toHaveLength(1)
+})
+
+test('canvas project and asset controls keep separate rows from the title on a compact desktop', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await mockCanvas(page)
+  await openCanvas(page)
+  const title = await page.getByRole('heading', { name: '图片画布', exact: true }).boundingBox()
+  const project = await page.getByRole('combobox', { name: '画布项目', exact: true }).boundingBox()
+  const assets = await page.getByRole('button', { name: '项目资产', exact: true }).boundingBox()
+  expect(project!.y).toBeGreaterThanOrEqual(title!.y + title!.height)
+  expect(assets!.x).toBeGreaterThanOrEqual(project!.x + project!.width)
+  expect(assets!.x + assets!.width).toBeLessThanOrEqual(1024)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1024)
+})
+
+test('server asset provenance merges without losing edits during a save or causing a save loop', async ({ page }) => {
+  const fixture = await mockCanvas(page)
+  let stored = fixture.getDocument()
+  let releaseFirst: () => void = () => undefined
+  const firstResponse = new Promise<void>(resolve => { releaseFirst = resolve })
+  const writes: typeof stored[] = []
+  await page.route('**/api/v1/client/projects/prj_1/canvas', async route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json: stored })
+    const body = route.request().postDataJSON()
+    writes.push(body)
+    if (writes.length === 1) await firstResponse
+    expect(body.expectedRevision).toBe(stored.revision)
+    stored = { ...body, revision: stored.revision + 1, nodes: body.nodes.map((node: CanvasItem) => ({ ...node, assetProjectId: 'prj_source' })), draft: { ...body.draft, sourceMeta: {} } }
+    return route.fulfill({ json: stored })
+  })
+  await openCanvas(page)
+  await page.locator('.image-canvas-node-caption').click()
+  await page.getByRole('button', { name: '向右移动选中内容', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  await page.getByRole('button', { name: '向右移动选中内容', exact: true }).click()
+  releaseFirst()
+  await expect.poll(() => stored.nodes[0]?.x).toBe(160)
+  await expect(page.locator('.image-canvas-save-state')).toHaveText('已保存')
+  expect(writes[1]?.nodes[0]?.assetProjectId).toBe('prj_source')
+  await page.waitForTimeout(1200)
+  expect(writes).toHaveLength(2)
+  await page.getByRole('button', { name: '查看图片所在资产', exact: true }).click()
+  await expect(page).toHaveURL(/project=prj_source/)
+})
+
+test('returning to a saved canvas through client navigation uses its current server revision', async ({ page }) => {
+  const fixture = await mockCanvas(page)
+  await openCanvas(page)
+  const node = page.locator('.react-flow__node[data-id="node_asset"]')
+  await node.locator('.image-canvas-node-caption').click()
+  await page.getByRole('button', { name: '向右移动选中内容', exact: true }).click()
+  await expect.poll(() => fixture.getDocument().nodes[0]?.x).toBe(128)
+  await expect(page.locator('.image-canvas-save-state')).toHaveText('已保存')
+  if (page.viewportSize()!.width < 768) await page.getByRole('button', { name: '展开或收起导航', exact: true }).click()
+  await page.getByRole('link', { name: '任务', exact: true }).click()
+  await expect(page.getByRole('heading', { name: '任务', exact: true })).toBeVisible()
+  await page.goBack()
+  await expect.poll(() => node.evaluate(element => element.style.transform)).toContain('128px')
+  await node.locator('.image-canvas-node-caption').click()
+  await page.getByRole('button', { name: '向右移动选中内容', exact: true }).click()
+  await expect.poll(() => fixture.getDocument().nodes[0]?.x).toBe(160)
+  await expect(page.locator('.image-canvas-save-state')).toHaveText('已保存')
+  await expect(page.getByRole('button', { name: '读取最新画布', exact: true })).not.toBeVisible()
 })
 
 test('visual image canvas work area keeps media, project controls and the composer within the viewport', async ({ page }) => {

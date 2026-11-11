@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Pencil, Plus, Power, Server, SlidersHorizontal } from 'lucide-react'
+import { ImageIcon, Pencil, Plus, Power, Server, SlidersHorizontal } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState, PageError, PageHeader } from '@/components/page-shell'
 import { Badge } from '@/components/ui/badge'
@@ -191,6 +191,7 @@ export function SuppliersPage() {
   const [toggleTarget, setToggleTarget] = useState<AdminSupplier | null>(null)
   const [configuring, setConfiguring] = useState<AdminSupplier | null>(null)
   const [platformOpen, setPlatformOpen] = useState(false)
+  const [platformTab, setPlatformTab] = useState<'models' | 'images'>('models')
   const query = useQuery({
     queryKey: ['admin', 'suppliers', page, keyword],
     queryFn: () =>
@@ -218,6 +219,11 @@ export function SuppliersPage() {
     setEditorOpen(true)
   }
 
+  function openPlatform(tab: 'models' | 'images') {
+    setPlatformTab(tab)
+    setPlatformOpen(true)
+  }
+
   if (configuring) return <SupplierConfiguration supplier={items.find(item => item.id === configuring.id) || configuring} onBack={() => setConfiguring(null)} />
 
   return (
@@ -225,7 +231,7 @@ export function SuppliersPage() {
       <PageHeader
         title="供应商"
         actions={
-          <><Button variant='outline' onClick={() => setPlatformOpen(true)}><SlidersHorizontal />平台配置</Button><Button onClick={() => openEditor(null)}>
+          <><Button variant='outline' onClick={() => openPlatform('images')}><ImageIcon />图片配置</Button><Button variant='outline' onClick={() => openPlatform('models')}><SlidersHorizontal />平台配置</Button><Button onClick={() => openEditor(null)}>
             <Plus />
             添加供应商
           </Button></>
@@ -418,7 +424,7 @@ export function SuppliersPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <PlatformConfiguration open={platformOpen} onOpenChange={setPlatformOpen} />
+      <PlatformConfiguration open={platformOpen} onOpenChange={setPlatformOpen} initialTab={platformTab} />
     </section>
   )
 }

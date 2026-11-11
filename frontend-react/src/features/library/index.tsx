@@ -6,6 +6,7 @@ import {
   type FormEvent,
 } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -14,6 +15,7 @@ import {
   Folder,
   FolderPlus,
   Images,
+  ImagePlus,
   Loader2,
   Music2,
   Search,
@@ -67,22 +69,27 @@ function initialLocation() {
   return {
     project: params.get("project") ?? "",
     path: (params.get("folder") ?? "").split("/").filter(Boolean),
+    keyword: params.get("keyword")?.trim() ?? "",
   };
 }
-function updateLocation(projectId: string, path: string[]) {
+function updateLocation(projectId: string, path: string[], keyword = "") {
   const next = new URL(window.location.href);
   if (projectId) next.searchParams.set("project", projectId);
   else next.searchParams.delete("project");
   if (path.length) next.searchParams.set("folder", path.join("/"));
   else next.searchParams.delete("folder");
+  if (keyword) next.searchParams.set("keyword", keyword);
+  else next.searchParams.delete("keyword");
   window.history.replaceState(window.history.state, "", next);
 }
 function FilePreview({
   file,
   close,
+  projectId,
 }: {
   file: AssetFile | null;
   close: () => void;
+  projectId: string;
 }) {
   const media = useAssetBlob(file?.url);
   return (
@@ -126,16 +133,27 @@ function FilePreview({
             <audio src={media.url} controls className="w-full min-w-0 max-w-full" />
           )}
         </div>
+        {file && (file.type === "image" || file.sourceTask) && <DialogFooter>
+          {file.sourceTask && <Button variant="ghost" asChild><Link to={"/app/tasks/" + encodeURIComponent(file.sourceTask)}>来源任务</Link></Button>}
+          {file.type === "image" && <>
+            <Button variant="outline" asChild><Link to="/app/create/image" search={{ project: projectId, fromAsset: file.id, assetAction: "canvas" }}><ImagePlus />添加到画布</Link></Button>
+            {referenceImage(file.name) && <Button asChild><Link to="/app/create/image" search={{ project: projectId, fromAsset: file.id, assetAction: "reference" }}><Images />用作参考</Link></Button>}
+          </>}
+        </DialogFooter>}
       </DialogContent>
     </Dialog>
   );
 }
 
+function referenceImage(name: string) {
+  return /\.(jpe?g|png|webp)$/i.test(name.trim()) || !/\.[a-z0-9]{1,8}$/i.test(name.trim());
+}
+
 export function AssetsPage() {
   const client = useQueryClient();
   const [location, setLocation] = useState(initialLocation);
-  const [search, setSearch] = useState("");
-  const [keyword, setKeyword] = useState("");
+  const [search, setSearch] = useState(() => initialLocation().keyword);
+  const [keyword, setKeyword] = useState(() => initialLocation().keyword);
   const [type, setType] = useState("all");
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [projectName, setProjectName] = useState("");
@@ -145,7 +163,13 @@ export function AssetsPage() {
   const uploadInput = useRef<HTMLInputElement>(null);
   const openingDeleteDialog = useRef(false);
   useEffect(() => {
-    const timer = window.setTimeout(() => setKeyword(search.trim()), 250);
+    const timer = window.setTimeout(() => {
+      setKeyword(search.trim());
+      const next = new URL(window.location.href);
+      if (search.trim()) next.searchParams.set("keyword", search.trim());
+      else next.searchParams.delete("keyword");
+      window.history.replaceState(window.history.state, "", next);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [search]);
   const projects = useQuery({
@@ -182,7 +206,7 @@ export function AssetsPage() {
     enabled: !!projectId && !!keyword,
   });
   function navigate(nextPath: string[], nextProject = projectId) {
-    setLocation({ project: nextProject, path: nextPath });
+    setLocation({ project: nextProject, path: nextPath, keyword: "" });
     updateLocation(nextProject, nextPath);
     setSearch("");
     setKeyword("");
@@ -599,6 +623,11 @@ export function AssetsPage() {
                               }
                             }}
                           >
+                            {file.type === "image" && <DropdownMenuItem asChild>
+                              <Link to="/app/create/image" search={{ project: projectId, fromAsset: file.id, assetAction: "canvas" }}><ImagePlus />添加到画布</Link>
+                            </DropdownMenuItem>}
+                            {file.type === "image" && referenceImage(file.name) && <DropdownMenuItem asChild><Link to="/app/create/image" search={{ project: projectId, fromAsset: file.id, assetAction: "reference" }}><Images />用作参考</Link></DropdownMenuItem>}
+                            {file.sourceTask && <DropdownMenuItem asChild><Link to={"/app/tasks/" + encodeURIComponent(file.sourceTask)}>来源任务</Link></DropdownMenuItem>}
                             <DropdownMenuItem
                               disabled={!file.url || !!downloadingId}
                               onSelect={() => void download(file)}
@@ -722,7 +751,7 @@ export function AssetsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <FilePreview file={preview} close={() => setPreview(null)} />
+      <FilePreview file={preview} projectId={projectId} close={() => setPreview(null)} />
     </div>
   );
 }

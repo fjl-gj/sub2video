@@ -360,10 +360,15 @@ func (h *ClientHandler) CreationOptions(c *gin.Context) {
 }
 
 func (h *ClientHandler) ListTasks(c *gin.Context) {
+	kind := c.Query("kind")
+	if err := store.ValidateTaskKindFilter(kind); err != nil {
+		response.Fail(c, http.StatusBadRequest, "INVALID_TASK_KIND", err.Error())
+		return
+	}
 	user := middleware.CurrentUser(c)
 	page, _ := strconv.Atoi(c.Query("page"))
 	pageSize, _ := strconv.Atoi(c.Query("pageSize"))
-	items, total, counts, err := h.Store.ListTasksMatching(c.Request.Context(), user.ID, c.Query("status"), page, pageSize, c.Query("keyword"))
+	items, total, counts, err := h.Store.ListTasksMatching(c.Request.Context(), user.ID, c.Query("status"), page, pageSize, c.Query("keyword"), kind)
 	if err != nil {
 		response.Fail(c, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return

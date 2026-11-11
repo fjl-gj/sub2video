@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ClipboardList } from 'lucide-react'
 import { EmptyState, PageError, PageHeader } from '@/components/page-shell'
 import { Button } from '@/components/ui/button'
@@ -38,6 +38,7 @@ import {
 } from './admin-components'
 import type { AdminPage, AdminTask, AdminTaskDetail } from './contracts'
 import { TaskActions } from './task-actions'
+import { TaskKindBadge, TaskKindFilters, useTaskKindFilter } from '@/features/tasks/task-kind'
 import './admin.css'
 
 function TaskDetail({ id, onModeChange, onBusyChange }: { id: string; onModeChange: (title: string | null) => void; onBusyChange: (busy: boolean) => void }) {
@@ -69,6 +70,7 @@ function TaskDetail({ id, onModeChange, onBusyChange }: { id: string; onModeChan
   return (
     <TaskActions task={task} onModeChange={onModeChange} onBusyChange={onBusyChange}><div className="space-y-6">
       <div className="flex flex-wrap items-center gap-3">
+        <TaskKindBadge kind={task.kind} />
         <TaskStatus status={task.status} />
         <span className="text-sm text-muted-foreground">{task.mode}</span>
       </div>
@@ -109,21 +111,23 @@ function TaskDetail({ id, onModeChange, onBusyChange }: { id: string; onModeChan
 }
 
 export function AdminTasksPage() {
+  const { kind, page, setKind, setPage } = useTaskKindFilter()
   const [search, setSearch] = useState('')
   const [keyword, setKeyword] = useState('')
   const [status, setStatus] = useState('all')
-  const [page, setPage] = useState(1)
   const [selected, setSelected] = useState<AdminTask | null>(null)
   const [detailTitle, setDetailTitle] = useState<string | null>(null)
   const [detailBusy, setDetailBusy] = useState(false)
   const query = useQuery({
-    queryKey: ['admin', 'tasks', page, keyword, status],
+    queryKey: ['admin', 'tasks', page, keyword, status, kind],
+    placeholderData: keepPreviousData,
     queryFn: () =>
       api.get<AdminPage<AdminTask>>('/admin/tasks', {
         page,
         pageSize: ADMIN_PAGE_SIZE,
         keyword: keyword || undefined,
         status: status === 'all' ? undefined : status,
+        kind: kind === 'all' ? undefined : kind,
       }),
   })
   const items = query.data?.items ?? []
@@ -132,6 +136,7 @@ export function AdminTasksPage() {
     <section className="admin-page">
       <PageHeader
         title="任务"
+        actions={<TaskKindFilters value={kind} onChange={setKind} />}
       />
       <AdminSearch
         value={search}
@@ -167,6 +172,9 @@ export function AdminTasksPage() {
           </SelectContent>
         </Select>
       </AdminSearch>
+      <section className="grid min-w-0 grid-cols-1 gap-4" aria-label="管理端任务列表" aria-busy={query.isFetching || query.isPlaceholderData}>
+      {query.isFetching && !query.isPending && <span role="status" className="sr-only">正在更新任务</span>}
+      <div className="min-w-0" inert={query.isPlaceholderData}>
       {query.isError ? (
         <PageError
           error={query.error}
@@ -178,17 +186,17 @@ export function AdminTasksPage() {
         <EmptyState
           icon={ClipboardList}
           title={
-            keyword || status !== 'all' ? '没有匹配的任务' : '还没有生成任务'
+            query.isPlaceholderData ? '正在更新任务' : keyword || status !== 'all' || kind !== 'all' ? '没有匹配的任务' : '还没有生成任务'
           }
           action={
-            keyword || status !== 'all' ? (
+            keyword || status !== 'all' || kind !== 'all' ? (
               <Button
                 variant="outline"
                 onClick={() => {
                   setSearch('')
                   setKeyword('')
                   setStatus('all')
-                  setPage(1)
+                  setKind('all')
                 }}
               >
                 清空筛选
@@ -202,6 +210,7 @@ export function AdminTasksPage() {
             <TableHeader>
               <TableRow>
                 <TableHead>任务</TableHead>
+                <TableHead>类型</TableHead>
                 <TableHead>客户</TableHead>
                 <TableHead>状态</TableHead>
                 <TableHead>供应商</TableHead>
@@ -212,7 +221,7 @@ export function AdminTasksPage() {
             </TableHeader>
             <TableBody>
               {query.isPending ? (
-                <AdminLoadingRow columns={7} />
+                <AdminLoadingRow columns={8} />
               ) : (
                 items.map((task) => (
                   <TableRow key={task.id}>
@@ -227,6 +236,7 @@ export function AdminTasksPage() {
                         {task.id}
                       </div>
                     </TableCell>
+                    <TableCell><TaskKindBadge kind={task.kind} /></TableCell>
                     <TableCell>
                       <div>{task.user || '未设置姓名'}</div>
                       <div className="mt-1 text-xs text-muted-foreground">
@@ -262,14 +272,16 @@ export function AdminTasksPage() {
           </Table>
         </div>
       )}
+      </div>
       {query.isSuccess && query.data.total > 0 && (
         <AdminPagination
-          page={page}
+          page={query.isPlaceholderData ? query.data.page : page}
           total={query.data.total}
           onChange={setPage}
-          disabled={query.isFetching}
+          disabled={query.isFetching || query.isPlaceholderData}
         />
       )}
+      </section>
       <Dialog
         open={!!selected}
         onOpenChange={(open) => {

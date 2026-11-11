@@ -19,6 +19,8 @@
 
 旧 `/client/tasks`、`/client/tasks/:id` 与管理端任务接口统一增加kind=image/video，分页与状态计数在服务端统一；客户端不拼接两个独立分页。图片保存资产继续使用 `POST /client/tasks/:id/save-to-project`，返回的asset.id可以作为后续图片或视频的引用。
 
+`GET /client/tasks`与`GET /admin/tasks`支持可选`kind=image|video`；省略或空值查询全部，其他值（包括字符串all）返回`400 INVALID_TASK_KIND`。items、total和counts使用同一kind与keyword范围；status只缩窄items／total，各状态counts不被当前status截断。原page/pageSize、排序和用户归属范围保留，管理端响应增加counts字段。
+
 ## 错误与恢复
 
 | HTTP/code | 客户端处理 |
@@ -37,7 +39,9 @@ GET后未找到时，仅重用同一编号与原始body。不同类型或不同�
 
 `GET /client/projects/:id/canvas` 返回 `{projectId,revision,nodes,viewport,draft}`；每项目一张画布。
 
-`PUT /client/projects/:id/canvas` 提交 `{expectedRevision,nodes,viewport,draft}`。节点只保存 `{id,type,x,y,width,height,assetId?,taskId?,clientRequestId?,text?}`；draft保存prompt/modelId/size/quality与引用ID。引用必须归当前账户，坐标/文档有界。禁止把base64、供应商密钥或签名URL作为画布媒体数据。成功返回新revision，冲突409，不静默覆盖。
+`PUT /client/projects/:id/canvas` 提交 `{expectedRevision,nodes,viewport,draft}`。节点只保存 `{id,type,x,y,width,height,assetId?,assetProjectId?,taskId?,clientRequestId?,text?}`；draft保存prompt/modelId/size/quality与引用ID。引用必须归当前账户，坐标/文档有界。assetProjectId是图片的真实来源项目；保存时由服务端校验并填充缺失值，允许同账户跨项目引用，伪造来源或没有assetId却指定来源会被拒绝。旧画布无需迁移，GET仅为仍存在且归属正确的资产补全响应中的来源，不修改数据库文档或revision；已删除／不可访问素材仍返回未知来源。禁止把base64、供应商密钥或签名URL作为画布媒体数据。成功返回新revision，冲突409，不静默覆盖。
+
+资产页通过`/app/create/image?project=...&fromAsset=...&assetAction=canvas|reference`传递选择意图。画布先从该账户项目资产中查找对应图片并确认，再添加节点／参考；URL本身不能绕过归属校验，也不会创建付费任务。
 
 ## 执行与验收边界
 

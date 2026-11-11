@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownToLine,
   ArrowLeft,
@@ -37,6 +37,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import type { ProjectList } from "@/features/library/types";
 import { downloadAsset, useAssetBlob } from "@/features/library/asset-media";
 import { TaskProgress, TaskStatus } from "./task-status";
+import { TaskKindBadge } from "./task-kind";
 import type { TaskDetail } from "./types";
 import "./tasks.css";
 
@@ -55,6 +56,7 @@ function ImageTaskPreview({ url, title }: { url: string; title: string }) {
 }
 
 export function TaskDetailPage({ taskId }: { taskId?: string }) {
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
   const id =
     taskId ||
     decodeURIComponent(
@@ -183,7 +185,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
   return (
     <div className="space-y-6">
       <Button variant="ghost" size="sm" asChild>
-        <Link to="/app/tasks">
+        <Link to="/app/tasks" search={search.kind === "image" || search.kind === "video" ? { kind: search.kind } : undefined}>
           <ArrowLeft />
           返回任务
         </Link>
@@ -211,6 +213,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
       ) : data ? (
         <>
           <div className="flex flex-wrap items-center gap-3">
+            <TaskKindBadge kind={data.kind} />
             <TaskStatus
               status={data.status}
               reviewRequired={data.reviewRequired}

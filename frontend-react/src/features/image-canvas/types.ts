@@ -11,7 +11,7 @@ export type ImageModel = {
 }
 export type ImageCatalog = { available: boolean; reason?: string; pricingRevision: string; models: ImageModel[]; maxCount: number; maxReferences: number }
 export type ImageDraft = { prompt: string; modelId: string; size: string; quality: string; sourceMeta?: { refs: ImageReference[] } }
-export type CanvasItem = { id: string; type: 'image' | 'video' | 'text'; x: number; y: number; width: number; height: number; assetId?: string; taskId?: string; clientRequestId?: string; text?: string }
+export type CanvasItem = { id: string; type: 'image' | 'video' | 'text'; x: number; y: number; width: number; height: number; assetId?: string; assetProjectId?: string; taskId?: string; clientRequestId?: string; text?: string }
 export type CanvasDocument = { projectId: string; revision: number; nodes: CanvasItem[]; viewport: { x: number; y: number; zoom: number }; draft?: ImageDraft }
 export type ImageTask = {
   id: string; kind: 'image'; title: string; prompt: string; status: string; progress: number; cost: number; projectId?: string; failureReason?: string; deliveryStatus?: string

@@ -40,11 +40,17 @@ async function settingsApi(page: Page, reject = false, models = imageSettings.mo
 
 async function openImageSettings(page: Page) {
   await page.goto('/admin/suppliers')
-  await page.getByRole('button', { name: '平台配置', exact: true }).click()
+  await page.getByRole('button', { name: '图片配置', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '平台生成配置', exact: true })
-  await dialog.getByRole('tab', { name: '图片生成', exact: true }).click()
+  await expect(dialog.getByRole('tab', { name: '图片生成', exact: true })).toHaveAttribute('data-state', 'active')
   await expect(dialog.getByLabel('Image API 地址', { exact: true })).toBeVisible()
   return dialog
+}
+
+async function editImageModel(page: Page, id: string) {
+  await page.getByRole('button', { name: `图片模型 ${id} 的设置`, exact: true }).click()
+  await page.getByRole('menuitem', { name: '编辑模型与售价', exact: true }).click()
+  return page.getByRole('dialog', { name: '图片模型与售价', exact: true })
 }
 
 async function clientImageApi(page: Page) {
@@ -79,6 +85,42 @@ test('image settings keep the configured key write-only and require an explicit 
   await expect(dialog.getByLabel('Image API 密钥', { exact: true })).toHaveValue('')
 })
 
+test('the supplier page opens image settings directly and keeps the ordinary platform entry independent', async ({ page }) => {
+  const writes = await settingsApi(page)
+  let dialog = await openImageSettings(page)
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  await page.getByRole('button', { name: '平台配置', exact: true }).click()
+  dialog = page.getByRole('dialog', { name: '平台生成配置', exact: true })
+  await expect(dialog.getByRole('tab', { name: '模型目录', exact: true })).toHaveAttribute('data-state', 'active')
+  await page.keyboard.press('Escape')
+  await expect(dialog).not.toBeVisible()
+  await page.getByRole('button', { name: '图片配置', exact: true }).click()
+  await expect(dialog.getByRole('tab', { name: '图片生成', exact: true })).toHaveAttribute('data-state', 'active')
+  await expect(dialog.getByLabel('Image API 地址', { exact: true })).toBeVisible()
+  expect(writes).toEqual([])
+})
+
+test('image model settings expose pricing and a confirmed enable or disable action', async ({ page }) => {
+  const writes = await settingsApi(page)
+  const configuration = await openImageSettings(page)
+  await configuration.getByRole('button', { name: '图片模型 gpt-image-2.6-flare 的设置', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: '编辑模型与售价', exact: true })).toBeVisible()
+  await page.getByRole('menuitem', { name: '启用模型', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: '图片模型与售价', exact: true })
+  await expect(editor.getByRole('checkbox', { name: '启用此图片模型', exact: true })).toBeChecked()
+  await expect(editor.getByRole('button', { name: '保存图片配置', exact: true })).toBeDisabled()
+  expect(writes).toEqual([])
+  await editor.getByRole('button', { name: '返回图片配置', exact: true }).click()
+  await configuration.getByRole('button', { name: '图片模型 gpt-image-2.6-flare 的设置', exact: true }).click()
+  await page.getByRole('menuitem', { name: '停用模型', exact: true }).click()
+  await expect(editor.getByRole('checkbox', { name: '启用此图片模型', exact: true })).not.toBeChecked()
+  await editor.getByRole('checkbox', { name: '我已核对接口与图片售价，保存后影响后续新任务', exact: true }).check()
+  await editor.getByRole('button', { name: '保存图片配置', exact: true }).click()
+  await expect.poll(() => writes.length).toBe(1)
+  expect(writes[0].models).toMatchObject([{ enabled: false }])
+})
+
 test('changing a configured image endpoint requires a freshly supplied key', async ({ page }) => {
   const writes = await settingsApi(page)
   const dialog = await openImageSettings(page)
@@ -97,9 +139,8 @@ test('changing a configured image endpoint requires a freshly supplied key', asy
 
 test('an enabled image model needs an explicit positive price and a valid capability combination', async ({ page }) => {
   const writes = await settingsApi(page)
-  const configuration = await openImageSettings(page)
-  await configuration.getByRole('button', { name: '编辑图片模型 gpt-image-2.6-flare', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: '图片模型与售价', exact: true })
+  await openImageSettings(page)
+  const dialog = await editImageModel(page, 'gpt-image-2.6-flare')
   await dialog.getByRole('checkbox', { name: '启用此图片模型', exact: true }).check()
   await expect(dialog.getByRole('alert')).toContainText('请为启用的模型设置售价')
   await dialog.getByRole('button', { name: '添加图片售价', exact: true }).click()
@@ -135,7 +176,7 @@ test('narrow image settings keep tabs and model editing inside the dialog withou
     const modelList = dialog.getByRole('list', { name: '图片模型', exact: true })
     await expect(modelList.getByRole('listitem')).toHaveCount(5)
     for (const model of models) {
-      const edit = dialog.getByRole('button', { name: `编辑图片模型 ${model.id}`, exact: true })
+      const edit = dialog.getByRole('button', { name: `图片模型 ${model.id} 的设置`, exact: true })
       await edit.scrollIntoViewIfNeeded()
       await expect(edit).toHaveCSS('height', '44px')
       const buttonBox = await edit.boundingBox()
@@ -152,8 +193,7 @@ test('narrow image settings keep tabs and model editing inside the dialog withou
       return box.width > 0 && box.height > 0 && /^(auto|scroll)$/.test(getComputedStyle(item).overflowX) && item.scrollWidth > item.clientWidth + 1
     }).length)).toBe(0)
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0)
-    await dialog.getByRole('button', { name: `编辑图片模型 ${models[0].id}`, exact: true }).click()
-    const editor = page.getByRole('dialog', { name: '图片模型与售价', exact: true })
+    const editor = await editImageModel(page, models[0].id)
     const add = editor.getByRole('button', { name: '添加图片售价', exact: true })
     await add.scrollIntoViewIfNeeded()
     await expect(add).toBeInViewport()

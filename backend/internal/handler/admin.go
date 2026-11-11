@@ -947,9 +947,14 @@ func (h *AdminHandler) UpdateModel(c *gin.Context) {
 }
 
 func (h *AdminHandler) ListTasks(c *gin.Context) {
+	kind := c.Query("kind")
+	if err := store.ValidateTaskKindFilter(kind); err != nil {
+		response.Fail(c, http.StatusBadRequest, "INVALID_TASK_KIND", err.Error())
+		return
+	}
 	page, _ := strconv.Atoi(c.Query("page"))
 	pageSize, _ := strconv.Atoi(c.Query("pageSize"))
-	items, total, err := h.Store.ListAdminTasks(c.Request.Context(), c.Query("status"), c.Query("keyword"), page, pageSize)
+	items, total, counts, err := h.Store.ListAdminTasks(c.Request.Context(), c.Query("status"), c.Query("keyword"), page, pageSize, kind)
 	if err != nil {
 		response.Fail(c, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
@@ -978,7 +983,7 @@ func (h *AdminHandler) ListTasks(c *gin.Context) {
 	if pageSize < 1 {
 		pageSize = 20
 	}
-	response.OK(c, gin.H{"items": out, "total": total, "page": page, "pageSize": pageSize})
+	response.OK(c, gin.H{"items": out, "total": total, "page": page, "pageSize": pageSize, "counts": counts})
 }
 
 func (h *AdminHandler) GetTask(c *gin.Context) {

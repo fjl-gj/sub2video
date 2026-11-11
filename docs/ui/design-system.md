@@ -45,6 +45,14 @@ baseline and do not override this revision.
   bottom panel. Generated updates preserve node position and current viewport.
   Use the existing font, color and control recipes. Do not add AI-Story, audio
   configuration or character mapping placeholders in this release.
+  Keep a visible 项目资产 action beside the project selector. Image preview and
+  selected-image controls expose 保存到资产 or 查看资产, with an explicit reuse
+  action in the asset library. Asset imports retain their real source project
+  and require confirmation. Show a visible model label and configured price;
+  only priced size/quality combinations are selectable. Explain incompatible
+  reference input beside the composer instead of leaving an unexplained disabled
+  generate action. On phones, explicit composer/reference changes may reframe
+  media into the resized stage; background task updates never reframe it.
 - Typography uses the reference's checked default **Geist**, self-hosted from
   the official distribution, with system sans-serif fallback for Chinese. No
   runtime font CDN. Font provenance and OFL are in public/fonts/geist-v1/.
@@ -93,6 +101,11 @@ baseline and do not override this revision.
 - Administration keeps three navigation entries. Supplier details and platform
   configuration stay in context; customer and task actions replace content inside
   one dialog, without stacking dialogs and dark backdrops.
+  Suppliers expose 图片配置 directly; it opens the image tab of the same
+  configuration dialog. Model rows have a visible 设置 menu for model/pricing
+  and enablement. Both task portals expose 全部 / AI-Image / AI-Video with
+  matching server filters and type badges. Type and page change atomically;
+  retained results stay inert until the replacement arrives.
   All three record tables share the compact density (32px header, 8px cell
   padding), 16px page section gaps and pagination without duplicated top padding.
   Pagination uses the shared 32px `icon-sm` size (44px touch target on phones).

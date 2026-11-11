@@ -21,6 +21,7 @@ type CanvasNode struct {
 	Width           float64 `json:"width"`
 	Height          float64 `json:"height"`
 	AssetID         string  `json:"assetId,omitempty"`
+	AssetProjectID  string  `json:"assetProjectId,omitempty"`
 	TaskID          string  `json:"taskId,omitempty"`
 	Text            string  `json:"text,omitempty"`
 	ClientRequestID string  `json:"clientRequestId,omitempty"`
@@ -70,6 +71,9 @@ func ValidateCanvasDocument(doc *CanvasDocument) error {
 				return errors.New("画布素材编号不正确")
 			}
 		}
+		if n.AssetProjectID != "" && (n.AssetID == "" || !directorIDPattern.MatchString(n.AssetProjectID)) {
+			return errors.New("画布素材来源项目不正确")
+		}
 	}
 	if doc.Draft != nil {
 		d := doc.Draft
@@ -106,6 +110,30 @@ func (s *Store) GetCanvas(ctx context.Context, userID int64, projectID string) (
 		return nil, err
 	}
 	out.ProjectID = projectID
+	// Old canvas documents contain asset IDs without their source project.
+	// Resolve only owned assets for this response; reading must not revise or
+	// persist the project document. Duplicate cards share the same lookup.
+	sources := make(map[string]string)
+	for i := range out.Nodes {
+		node := &out.Nodes[i]
+		if node.AssetID == "" || node.AssetProjectID != "" {
+			continue
+		}
+		source, resolved := sources[node.AssetID]
+		if !resolved {
+			_, source, err = s.FindUserAsset(ctx, userID, node.AssetID)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return nil, err
+			}
+			if errors.Is(err, ErrNotFound) {
+				source = ""
+			}
+			sources[node.AssetID] = source
+		}
+		if source != "" {
+			node.AssetProjectID = source
+		}
+	}
 	return out, nil
 }
 func (s *Store) SaveCanvas(ctx context.Context, userID int64, projectID string, expected int64, in CanvasDocument) (*CanvasDocument, error) {
@@ -137,15 +165,20 @@ func (s *Store) SaveCanvas(ctx context.Context, userID int64, projectID string, 
 	}
 	scoped := *s
 	scoped.routeTx = tx
-	for _, n := range in.Nodes {
+	for i := range in.Nodes {
+		n := &in.Nodes[i]
 		if n.AssetID != "" {
-			item, _, e := scoped.FindUserAsset(ctx, userID, n.AssetID)
+			item, sourceProjectID, e := scoped.FindUserAsset(ctx, userID, n.AssetID)
 			if e != nil && !errors.Is(e, ErrNotFound) {
 				return nil, e
 			}
 			if e != nil || item.Type != n.Type {
 				return nil, invalidImageRequest("画布引用的素材不存在或无权访问")
 			}
+			if n.AssetProjectID != "" && n.AssetProjectID != sourceProjectID {
+				return nil, invalidImageRequest("素材来源项目不一致，请重新选择素材")
+			}
+			n.AssetProjectID = sourceProjectID
 		}
 		if n.TaskID != "" {
 			var kind string

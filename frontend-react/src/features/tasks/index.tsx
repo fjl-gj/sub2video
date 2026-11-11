@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   Clapperboard,
   Ellipsis,
+  ImageIcon,
   Plus,
   RefreshCw,
   Search,
@@ -23,6 +24,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { TaskMedia } from "./task-media";
 import { TaskProgress, TaskStatus } from "./task-status";
+import { TaskKindBadge, TaskKindFilters, useTaskKindFilter } from "./task-kind";
 import type { TaskList } from "./types";
 import "./tasks.css";
 
@@ -30,8 +32,8 @@ const PAGE_SIZE = 10;
 const STATUSES = ["全部", "排队中", "生成中", "已完成", "失败"];
 
 export function TasksPage() {
+  const { kind, page, setKind, setPage } = useTaskKindFilter();
   const [status, setStatus] = useState("全部");
-  const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
   useEffect(() => {
@@ -41,13 +43,14 @@ export function TasksPage() {
       setPage(1);
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [search, keyword]);
+  }, [search, keyword, setPage]);
   const tasks = useQuery({
-    queryKey: ["tasks", status, page, keyword],
+    queryKey: ["tasks", status, page, keyword, kind],
     placeholderData: keepPreviousData,
     queryFn: () =>
       api.get<TaskList>("/client/tasks", {
         status: status === "全部" ? undefined : status,
+        kind: kind === "all" ? undefined : kind,
         page,
         pageSize: PAGE_SIZE,
         keyword: keyword || undefined,
@@ -72,13 +75,14 @@ export function TasksPage() {
         title="任务"
         actions={
           <Button asChild>
-            <Link to="/app/create">
+            <Link to={kind === "image" ? "/app/create/image" : "/app/create"}>
               <Plus />
               新建创作
             </Link>
           </Button>
         }
       />
+      <TaskKindFilters value={kind} onChange={setKind} />
       <div className="task-toolbar">
         <div className="task-filters scroll-surface" aria-label="按任务状态筛选">
           {STATUSES.map((item) => (
@@ -134,7 +138,7 @@ export function TasksPage() {
       ) : !items.length ? (
         <EmptyState
           variant="plain"
-          icon={Clapperboard}
+          icon={kind === "image" ? ImageIcon : Clapperboard}
           title={
             tasks.isPlaceholderData
               ? "正在更新任务"
@@ -147,7 +151,7 @@ export function TasksPage() {
           action={
             !keyword ? (
               <Button asChild variant="outline">
-                <Link to="/app/create">
+                <Link to={kind === "image" ? "/app/create/image" : "/app/create"}>
                   <Plus />
                   开始创作
                 </Link>
@@ -163,6 +167,7 @@ export function TasksPage() {
                 <Link
                   className="task-cover"
                   to={"/app/tasks/" + encodeURIComponent(task.id)}
+                  search={kind === "all" ? undefined : { kind }}
                   aria-label={"查看 " + (task.title || task.id)}
                 >
                   <TaskMedia
@@ -192,11 +197,13 @@ export function TasksPage() {
                     <Link
                       className="task-tile-title"
                       to={"/app/tasks/" + encodeURIComponent(task.id)}
+                      search={kind === "all" ? undefined : { kind }}
                       title={task.title}
                     >
                       {task.title || (task.kind === "image" ? "未命名图片" : "未命名镜头")}
                     </Link>
                     <div className="task-tile-meta">
+                      <TaskKindBadge kind={task.kind} />
                       <span>{task.mode}</span>
                       <span>·</span>
                       <span>{task.kind === "image" ? `${task.imageParams?.count ?? 1} 张` : task.duration}</span>
@@ -222,7 +229,7 @@ export function TasksPage() {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem asChild>
-                        <Link to={"/app/tasks/" + encodeURIComponent(task.id)}>
+                        <Link to={"/app/tasks/" + encodeURIComponent(task.id)} search={kind === "all" ? undefined : { kind }}>
                           <ArrowUpRight />
                           查看详情
                         </Link>

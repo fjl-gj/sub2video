@@ -201,21 +201,21 @@ SELECT 'tsk_search_'||n,$1,'可检索镜头 '||n,'文生视频','queued',0,5,'76
 FROM generate_series(1,51) AS n`, user.ID); err != nil {
 		t.Fatal(err)
 	}
-	items, total, err := env.store.ListAdminTasks(env.ctx, "排队中", "可检索镜头", 2, 50)
+	items, total, _, err := env.store.ListAdminTasks(env.ctx, "排队中", "可检索镜头", 2, 50, "")
 	if err != nil || total != 51 || len(items) != 1 {
 		t.Fatalf("second page must remain reachable: total=%d items=%d err=%v", total, len(items), err)
 	}
 	for _, keyword := range []string{"tsk_search_51", "可检索镜头 51", user.Email} {
-		items, total, err := env.store.ListAdminTasks(env.ctx, "排队中", keyword, 1, 100)
+		items, total, _, err := env.store.ListAdminTasks(env.ctx, "排队中", keyword, 1, 100, "")
 		if err != nil || total < 1 || len(items) < 1 {
 			t.Fatalf("server search must reach matching task for %q: total=%d err=%v", keyword, total, err)
 		}
 	}
-	items, total, err = env.store.ListAdminTasks(env.ctx, "失败", "可检索镜头", 1, 100)
+	items, total, _, err = env.store.ListAdminTasks(env.ctx, "失败", "可检索镜头", 1, 100, "")
 	if err != nil || total != 0 || len(items) != 0 {
 		t.Fatalf("search must retain status filter: total=%d err=%v", total, err)
 	}
-	items, total, err = env.store.ListAdminTasks(env.ctx, "全部", "%", 1, 100)
+	items, total, _, err = env.store.ListAdminTasks(env.ctx, "全部", "%", 1, 100, "")
 	if err != nil || total != 0 || len(items) != 0 {
 		t.Fatalf("search treats user wildcard characters as literals: total=%d err=%v", total, err)
 	}

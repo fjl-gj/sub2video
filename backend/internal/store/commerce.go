@@ -280,7 +280,10 @@ type AdminTaskRow struct {
 	UpdatedAt        time.Time
 }
 
-func (s *Store) ListAdminTasks(ctx context.Context, statusCNFilter, keyword string, page, pageSize int) ([]AdminTaskRow, int, error) {
+func (s *Store) ListAdminTasks(ctx context.Context, statusCNFilter, keyword string, page, pageSize int, kind string) ([]AdminTaskRow, int, map[string]int, error) {
+	if err := ValidateTaskKindFilter(kind); err != nil {
+		return nil, 0, nil, err
+	}
 	if page < 1 {
 		page = 1
 	}
@@ -290,9 +293,9 @@ func (s *Store) ListAdminTasks(ctx context.Context, statusCNFilter, keyword stri
 	where := `WHERE 1=1`
 	args := []any{}
 	argN := 1
-	if statusCNFilter != "" && statusCNFilter != "全部" {
-		where += fmt.Sprintf(` AND t.status = $%d`, argN)
-		args = append(args, statusDB(statusCNFilter))
+	if kind != "" {
+		where += fmt.Sprintf(` AND t.task_kind = $%d`, argN)
+		args = append(args, kind)
 		argN++
 	}
 	if keyword = strings.TrimSpace(keyword); keyword != "" {
@@ -300,9 +303,34 @@ func (s *Store) ListAdminTasks(ctx context.Context, statusCNFilter, keyword stri
 		args = append(args, "%"+strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(keyword)+"%")
 		argN++
 	}
+	counts := map[string]int{"全部": 0, "排队中": 0, "生成中": 0, "已完成": 0, "失败": 0}
+	countRows, err := s.Pool.Query(ctx, `SELECT t.status,COUNT(*) FROM generation_tasks t JOIN users u ON u.id=t.user_id `+where+` GROUP BY t.status`, args...)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	for countRows.Next() {
+		var status string
+		var count int
+		if err = countRows.Scan(&status, &count); err != nil {
+			countRows.Close()
+			return nil, 0, nil, err
+		}
+		counts[statusCN(status)] += count
+		counts["全部"] += count
+	}
+	if err = countRows.Err(); err != nil {
+		countRows.Close()
+		return nil, 0, nil, err
+	}
+	countRows.Close()
+	if statusCNFilter != "" && statusCNFilter != "全部" {
+		where += fmt.Sprintf(` AND t.status = $%d`, argN)
+		args = append(args, statusDB(statusCNFilter))
+		argN++
+	}
 	var total int
 	if err := s.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM generation_tasks t JOIN users u ON u.id=t.user_id `+where, args...).Scan(&total); err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	q := fmt.Sprintf(`
 SELECT t.public_id, t.title, t.workflow, t.workflow_public_id, t.status, t.progress, t.duration_sec, t.resolution,
@@ -315,7 +343,7 @@ LIMIT $%d OFFSET $%d`, where, argN, argN+1)
 	args = append(args, pageSize, (page-1)*pageSize)
 	rows, err := s.Pool.Query(ctx, q, args...)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, nil, err
 	}
 	defer rows.Close()
 	var items []AdminTaskRow
@@ -325,10 +353,10 @@ LIMIT $%d OFFSET $%d`, where, argN, argN+1)
 		if err := rows.Scan(&r.ID, &r.Title, &r.Workflow, &r.WorkflowPublicID, &st, &r.Progress, &r.DurationSec, &r.Resolution,
 			&r.Cost, &r.UserEmail, &r.UserName, &r.SupplierCode, &r.UpstreamTaskID, &r.UpstreamStatus, &r.FailReason,
 			&r.CreatedAt, &r.UpdatedAt, &r.Kind); err != nil {
-			return nil, 0, err
+			return nil, 0, nil, err
 		}
 		r.Status = statusCN(st)
 		items = append(items, r)
 	}
-	return items, total, rows.Err()
+	return items, total, counts, rows.Err()
 }

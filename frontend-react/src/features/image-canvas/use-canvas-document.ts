@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
+import { useQueryClient } from '@tanstack/react-query'
 import { api, errorMessage } from '@/lib/api'
 import { getAuthSession } from '@/lib/auth-session'
 import type { CanvasDocument, CanvasItem, ImageDraft } from './types'
@@ -8,6 +9,7 @@ type Content = Pick<CanvasDocument, 'nodes' | 'viewport' | 'draft'>
 const content = (document: CanvasDocument): Content => ({ nodes: document.nodes, viewport: document.viewport, draft: document.draft })
 
 export function useCanvasDocument(projectId: string, initial: CanvasDocument) {
+  const client = useQueryClient()
   const [value, setValue] = useState<Content>(() => content(initial))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -31,10 +33,29 @@ export function useCanvasDocument(projectId: string, initial: CanvasDocument) {
     if (fingerprint === saved.current) return
     busy.current = true
     if (mounted.current) setSaving(true)
+    let acknowledged = fingerprint
     try {
       const result = await api.put<CanvasDocument>(`/client/projects/${encodeURIComponent(projectId)}/canvas`, { ...snapshot, expectedRevision: revision.current })
       revision.current = result.revision
-      saved.current = fingerprint
+      client.setQueriesData<CanvasDocument>({ queryKey: ['image-canvas', projectId] }, previous => previous && previous.revision <= result.revision ? result : previous)
+      const persisted = new Map(result.nodes.map(node => [node.id, node]))
+      const mergeSources = (candidate: Content): Content => {
+        let changed = false
+        const nodes = candidate.nodes.map(node => {
+          const confirmed = persisted.get(node.id)
+          if (!node.assetId || confirmed?.assetId !== node.assetId || !confirmed.assetProjectId || node.assetProjectId === confirmed.assetProjectId) return node
+          changed = true
+          return { ...node, assetProjectId: confirmed.assetProjectId }
+        })
+        return changed ? { ...candidate, nodes } : candidate
+      }
+      acknowledged = JSON.stringify(mergeSources(snapshot))
+      saved.current = acknowledged
+      const merged = mergeSources(latest.current)
+      if (merged !== latest.current) {
+        latest.current = merged
+        if (mounted.current) setValue(merged)
+      }
       if (mounted.current) setError('')
     } catch (cause) {
       if (axios.isAxiosError(cause) && cause.response?.status === 409) {
@@ -46,9 +67,9 @@ export function useCanvasDocument(projectId: string, initial: CanvasDocument) {
       busy.current = false
       if (mounted.current) setSaving(false)
       // Finish the new revision in order if an edit happened during this write.
-      if (!conflicted.current && saved.current === fingerprint && JSON.stringify(latest.current) !== fingerprint) saveAgain.current()
+      if (!conflicted.current && saved.current === acknowledged && JSON.stringify(latest.current) !== acknowledged) saveAgain.current()
     }
-  }, [projectId])
+  }, [projectId, client])
   saveAgain.current = () => { void save() }
   const replace = useCallback((next: Content) => {
     if (conflicted.current) return

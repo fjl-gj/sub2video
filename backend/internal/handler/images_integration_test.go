@@ -132,6 +132,19 @@ func TestImageHTTPPermissionsAndCanvasContractIntegration(t *testing.T) {
 	if res = call("PUT", base, ownerToken, doc); res.Code != 400 {
 		t.Fatal("canvas accepted undeclared media URL")
 	}
+	delete(doc, "url")
+	sourceProject, err := st.CreateProject(ctx, owner.ID, "Source project", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sourceAssetID := store.NewAssetID()
+	if _, _, err = st.AddProjectFile(ctx, owner.ID, sourceProject.ID, []string{"资产", "素材"}, store.FsItem{ID: sourceAssetID, Name: "source.png", Type: "image", MimeType: "image/png"}); err != nil {
+		t.Fatal(err)
+	}
+	doc["nodes"] = []any{map[string]any{"id": "forged_source", "type": "image", "x": 0, "y": 0, "width": 240, "height": 160, "assetId": sourceAssetID, "assetProjectId": project}}
+	if res = call("PUT", base, ownerToken, doc); res.Code != 400 || !strings.Contains(res.Body.String(), `"code":"BAD_REQUEST"`) {
+		t.Fatalf("forged source project must return400 BAD_REQUEST: %d %s", res.Code, res.Body.String())
+	}
 	imageID := store.NewTaskID()
 	params, _ := json.Marshal(store.ImageParams{ModelID: "gpt-image-2", Size: "1024x1024", Quality: "low", Count: 1})
 	results, _ := json.Marshal([]store.ImageResult{{ID: imageID + "_1", URL: "https://objects.example.test/private.png", MimeType: "image/png", Width: 1536, Height: 1024}})

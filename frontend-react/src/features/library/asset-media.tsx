@@ -54,10 +54,12 @@ export function AssetImage({ path, name }: { path?: string; name: string }) {
 
 export async function downloadAsset(path: string, name: string) {
   const blob = await api.blob(path);
+  const extension = ({ "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif" } as Record<string, string>)[blob.type.split(";")[0]];
+  const fileName = extension ? name.replace(/\.(png|jpe?g|webp|gif)$/i, "") + extension : name;
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = objectUrl;
-  link.download = name;
+  link.download = fileName;
   document.body.appendChild(link);
   link.click();
   link.remove();
