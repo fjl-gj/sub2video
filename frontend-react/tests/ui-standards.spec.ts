@@ -305,6 +305,13 @@ test('visual dark workspace changes real surfaces and persists both theme choice
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'light')
   await page.getByRole('button', { name: '切换深色模式', exact: true }).click()
   await expect(page.locator('html')).toHaveCSS('color-scheme', 'dark')
+  // The input's color transition finishes after the root color-scheme changes.
+  // Sample settled surfaces rather than an intermediate transition frame.
+  await page.locator('.workspace-scroll').evaluate(async element => {
+    await Promise.all(element.getAnimations({ subtree: true })
+      .filter(animation => animation instanceof CSSTransition)
+      .map(animation => animation.finished.catch(() => undefined)))
+  })
   const dark = await walletColors(page)
   for (const surface of ['sidebar', 'card', 'input'] as const) {
     expect(brightness(light[surface].background)).toBeGreaterThan(0.65)

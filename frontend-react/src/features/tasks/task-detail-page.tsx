@@ -7,6 +7,7 @@ import {
   Clapperboard,
   Folder,
   FolderInput,
+  ImageIcon,
   Loader2,
   RefreshCw,
   SlidersHorizontal,
@@ -34,12 +35,23 @@ import {
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { ProjectList } from "@/features/library/types";
+import { downloadAsset, useAssetBlob } from "@/features/library/asset-media";
 import { TaskProgress, TaskStatus } from "./task-status";
 import type { TaskDetail } from "./types";
 import "./tasks.css";
 
 function assetLocation(projectId: string, folderPath: string[]) {
   return `/app/assets?${new URLSearchParams({ project: projectId, folder: folderPath.join("/") })}`;
+}
+
+function ImageTaskPreview({ url, title }: { url: string; title: string }) {
+  const internal = url.startsWith("/api/v1/");
+  const blob = useAssetBlob(internal ? url : undefined);
+  const source = internal ? blob.url : url;
+  const [failedUrl, setFailedUrl] = useState("");
+  if (blob.error || (source && failedUrl === source)) return <EmptyState variant="plain" icon={ImageIcon} title="图片暂时无法预览" description="可下载图片，或刷新重试。" />;
+  if (!source) return <Loader2 className="size-6 animate-spin" aria-label="图片读取中" />;
+  return <img src={source} alt={title || "生成图片"} className="size-full object-contain" onError={() => setFailedUrl(source)} />;
 }
 
 export function TaskDetailPage({ taskId }: { taskId?: string }) {
@@ -67,6 +79,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
         ? 5000
         : false,
   });
+  const isImage = task.data?.kind === "image";
   const projects = useQuery({
     queryKey: ["projects"],
     queryFn: () => api.get<ProjectList>("/client/projects", { trashed: false }),
@@ -131,10 +144,17 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
         { download: true },
       );
       if (result.deliveryStatus !== "ready" || !result.downloadUrl)
-        throw new Error("成片尚未交付，请稍后再试");
+        throw new Error(isImage ? "图片尚未交付，请稍后再试" : "成片尚未交付，请稍后再试");
+      const mime = result.results?.[0]?.mimeType;
+      const imageExtensions: Record<string, string> = { "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
+      const extension = isImage ? (imageExtensions[mime || ""] || "png") : "mp4";
+      if (result.downloadUrl.startsWith("/api/v1/")) {
+        await downloadAsset(result.downloadUrl, `${result.title || id}.${extension}`);
+        return;
+      }
       const link = document.createElement("a");
       link.href = result.downloadUrl;
-      link.download = `${result.title || id}.mp4`;
+      link.download = `${result.title || id}.${extension}`;
       link.rel = "noopener noreferrer";
       document.body.appendChild(link);
       link.click();
@@ -224,6 +244,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
           <div className="task-detail-layout">
             <section className="space-y-4" aria-label="生成结果">
               <div
+                data-kind={data.kind || "video"}
                 className={
                   ready && mediaErrorUrl !== data.downloadUrl
                     ? "task-viewer task-player"
@@ -231,7 +252,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
                 }
               >
                 {ready ? (
-                  mediaErrorUrl === data.downloadUrl ? (
+                  isImage ? <ImageTaskPreview url={data.results?.[0]?.url || data.downloadUrl} title={data.title} /> : mediaErrorUrl === data.downloadUrl ? (
                     <EmptyState
                       variant="plain"
                       icon={Clapperboard}
@@ -257,14 +278,14 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
                       data.deliveryStatus === "pending_storage"
                         ? "生成完成，正在交付"
                         : data.status === "失败"
-                          ? "此任务没有可用成片"
+                          ? (isImage ? "此任务没有可用图片" : "此任务没有可用成片")
                           : data.executionWaiting
                             ? "正在等待生成条件就绪"
-                            : "镜头正在准备中"
+                            : (isImage ? "图片正在准备中" : "镜头正在准备中")
                     }
                     description={
                       data.deliveryStatus === "pending_storage"
-                        ? "成片正在保存，完成后可预览和下载。"
+                        ? (isImage ? "图片正在保存，完成后可预览和下载。" : "成片正在保存，完成后可预览和下载。")
                         : data.status === "失败"
                           ? "请查看状态说明与退款记录。"
                           : undefined
@@ -291,7 +312,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
                   ) : (
                     <ArrowDownToLine />
                   )}
-                  下载成片
+                  {isImage ? "下载图片" : "下载成片"}
                 </Button>
                 <Button
                   variant="outline"
@@ -325,7 +346,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
                 )}
                 <Button variant="ghost" asChild>
                   <Link
-                    to="/app/create"
+                    to={isImage ? "/app/create/image" : "/app/create"}
                     search={{ fromTask: id }}
                   >
                     <SlidersHorizontal />
@@ -342,7 +363,16 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
             <aside className="task-detail-aside space-y-5">
               <h2>创作参数</h2>
               <dl className="task-specs">
-                {[
+                {(isImage ? [
+                  ["创作模式", data.mode],
+                  ["图片模型", data.imageParams?.modelCode],
+                  ["尺寸", data.imageParams?.size],
+                  ["质量", data.imageParams?.quality],
+                  ["数量", `${data.imageParams?.count ?? 1} 张`],
+                  ["预扣费用", `¥${data.cost.toFixed(2)}`],
+                  ["任务编号", id],
+                  ["创建时间", data.createdAt ? new Date(data.createdAt).toLocaleString("zh-CN") : "—"],
+                ] : [
                   ["创作模式", data.mode],
                   ["时长", data.duration],
                   ["分辨率", data.resolution],
@@ -356,7 +386,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
                       ? new Date(data.createdAt).toLocaleString("zh-CN")
                       : "—",
                   ],
-                ].map(([label, value]) => (
+                ]).map(([label, value]) => (
                   <div className="flex justify-between gap-4" key={label}>
                     <dt className="shrink-0 text-muted-foreground">{label}</dt>
                     <dd className="text-right">{value || "—"}</dd>
@@ -386,7 +416,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
           <DialogHeader>
             <DialogTitle>保存到资产</DialogTitle>
             <DialogDescription>
-              成片会保存到所选项目的“视频 / 正片镜头”目录。
+              {isImage ? "图片会保存到所选项目的图片资产目录。" : "成片会保存到所选项目的“视频 / 正片镜头”目录。"}
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-3">
@@ -452,7 +482,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
               }
               onClick={() => save.mutate()}
             >
-              {save.isPending && <Loader2 className="animate-spin" />}保存成片
+              {save.isPending && <Loader2 className="animate-spin" />}{isImage ? "保存图片" : "保存成片"}
             </Button>
           </DialogFooter>
         </DialogContent>

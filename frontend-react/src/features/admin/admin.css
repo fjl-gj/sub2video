@@ -26,12 +26,26 @@ form.admin-form:has(> .admin-form-grid) { max-width: none; }
 .admin-context-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 16px; border-top: 1px solid var(--border); }
 .admin-notice { padding: 16px; border-radius: var(--radius-lg); background: var(--muted); color: var(--muted-foreground); font-size: 14px; line-height: 1.5; }
 .admin-code { width: 100%; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--muted); font-family: monospace; font-size: 16px; overflow-wrap: anywhere; user-select: all; }
+.admin-image-price-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 12px; padding: 16px; }
+.admin-image-price-row + .admin-image-price-row { border-top: 1px solid var(--border); }
+.admin-image-model-fields { min-width: 0; margin: 0; padding: 0; border: 0; }
+.admin-image-model-name { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.admin-image-model-cards { display: none; }
+.admin-image-model-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 16px; }
+.admin-image-model-row + .admin-image-model-row { border-top: 1px solid var(--border); }
+.admin-image-model-meta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
 @media (min-width: 768px) {
   .admin-form-grid > .admin-field:not(.admin-field-full) { grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr); align-items: center; column-gap: 12px; }
   .admin-form-grid > .admin-field:not(.admin-field-full) > label { text-align: left; }
   .admin-form-grid > .admin-field:not(.admin-field-full) > :not(label) { grid-column: 2; }
 }
 @media (max-width: 639px) {
+  .admin-tab-list { display: grid; width: 100%; height: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+  .admin-tab-list > [data-slot='tabs-trigger'] { min-width: 0; height: 44px; }
+  .admin-image-model-table { display: none; }
+  .admin-image-model-cards { display: block; }
+  .admin-image-price-row { grid-template-columns: minmax(0, 1fr); }
+  .admin-image-price-row > button { justify-self: end; }
   .admin-form-grid { grid-template-columns: minmax(0, 1fr); }
   .admin-panel-head, .admin-panel-body { padding: 16px; }
   .admin-form-footer > button { flex: 1; }

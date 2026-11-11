@@ -249,20 +249,24 @@ func (s *Store) CreateTaskDirect(ctx context.Context, userID int64, in DirectTas
 	var existingTitle, existingWorkflow, existingStatus, existingResolution string
 	var existingProgress, existingDuration int
 	var existingCreatedAt, existingUpdatedAt time.Time
-	var existingOrderStatus string
+	var existingOrderStatus, existingKind string
 	err = tx.QueryRow(ctx, `SELECT o.public_id, o.amount::float8, o.status,
        COALESCE(t.public_id,''), COALESCE(t.title,''), COALESCE(t.workflow,''),
        COALESCE(t.status,''), COALESCE(t.progress,0), COALESCE(t.duration_sec,0),
        COALESCE(t.resolution,''), w.balance::float8,
-       COALESCE(t.created_at,NOW()), COALESCE(t.updated_at,NOW())
+       COALESCE(t.created_at,NOW()), COALESCE(t.updated_at,NOW()), COALESCE(t.task_kind,'')
 FROM consumption_orders o LEFT JOIN generation_tasks t ON t.id=o.task_id JOIN wallets w ON w.user_id=o.user_id
 WHERE o.user_id=$1 AND o.client_request_id=$2`, userID, requestID).Scan(
 		&existingOrderID, &existingAmount, &existingOrderStatus, &existingTaskID, &existingTitle, &existingWorkflow,
 		&existingStatus, &existingProgress, &existingDuration, &existingResolution, &existingBalance,
-		&existingCreatedAt, &existingUpdatedAt)
+		&existingCreatedAt, &existingUpdatedAt, &existingKind)
 	if err == nil {
+		if existingKind != "video" {
+			return nil, ErrImageRequestConflict
+		}
 		return &DirectTaskResult{Task: &Task{
-			ID: existingTaskID, Title: existingTitle, Workflow: existingWorkflow,
+			Kind: "video",
+			ID:   existingTaskID, Title: existingTitle, Workflow: existingWorkflow,
 			Status: statusCN(existingStatus), Progress: existingProgress,
 			DurationSec: existingDuration, Resolution: existingResolution, Cost: existingAmount,
 			CreatedAt: existingCreatedAt, UpdatedAt: existingUpdatedAt,

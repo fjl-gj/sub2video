@@ -19,6 +19,8 @@ import { CreationPreferences } from './preferences'
 import { CreationMaterials } from './materials'
 import { PromptTemplates } from './prompt-templates'
 import { RestoreTask, type RestoreTaskData } from './restore-task'
+import { RestoreImageReference } from './restore-image-reference'
+import { CreationModeNavigation } from './mode-navigation'
 import type { Catalog, DraftImage, Estimate, InputType, Options, Source, TaskPayload } from './types'
 import './create.css'
 
@@ -53,6 +55,7 @@ export default function CreatePage() {
   const [pendingReady, setPendingReady] = useState(false)
   const [pickerIndex, setPickerIndex] = useState<number | null>(null)
   const fromTask = new URLSearchParams(window.location.search).get('fromTask') || ''
+  const fromImage = new URLSearchParams(window.location.search).get('fromImage') || ''
   const quickImageInput = useRef<HTMLInputElement>(null)
   const assetPickerTrigger = useRef<HTMLElement | null>(null)
   const estimateSequence = useRef(0)
@@ -278,6 +281,7 @@ export default function CreatePage() {
 
   return <div className="creation-page">
     <div className="creation-heading">
+      <CreationModeNavigation />
       <h1>视频创作</h1>
     </div>
     {catalog.error && <PageError error={catalog.error} retry={() => { void catalog.refetch() }} />}
@@ -323,6 +327,7 @@ export default function CreatePage() {
       if (trigger?.isConnected && !trigger.matches(':disabled')) trigger.focus()
     }} onSelect={asset => { if (pickerIndex === null) return; changeMaterial(pickerIndex, asset); setPickerIndex(null) }} />
     <RestoreTask taskId={fromTask} blocked={locked || !!pending || !!pendingError || !catalog.data} onApply={applyOriginalTask} />
+    <RestoreImageReference assetId={fromTask ? '' : fromImage} blocked={locked || !!pending || !!pendingError || !catalog.data || !modes.some(item => item.enabled && item.inputType === 'multi_image')} onApply={source => { const imageMode = modes.find(item => item.enabled && item.inputType === 'multi_image'); if (!imageMode) return; update({ modeId: imageMode.id, modelId: '', images: [source], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' }); setEstimate(null); toast.success('参考图片已带入，请检查提示词并重新预估。') }} />
     <Dialog open={confirm} onOpenChange={setConfirm}><DialogContent><DialogHeader><DialogTitle>确认生成这个镜头？</DialogTitle><DialogDescription>预估 ¥ {estimate?.billing.estimatedTotal.toFixed(2)}。提交时按当时有效价格扣费，图片与音频将在此时上传。</DialogDescription></DialogHeader><p className="line-clamp-4 text-sm leading-7">{draft.prompt}</p>{local.conflict && <p role="alert" className="text-sm text-destructive">草稿已在其他页面更新，请返回编辑并读取最新草稿。</p>}<DialogFooter><Button variant="outline" onClick={() => setConfirm(false)}>继续编辑</Button><Button disabled={locked || !canEstimate || !estimate?.available || !draft.prompt.trim() || !!pending || !!pendingError} onClick={() => { void submit() }}>确认并生成</Button></DialogFooter></DialogContent></Dialog>
   </div>
 }

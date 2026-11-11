@@ -41,6 +41,11 @@ func (h *AdminHandler) ReconcileTask(c *gin.Context) {
 			return
 		}
 		// An already reconciled replay is handled by the store without making a
+		if detail["kind"] == "image" {
+			response.Fail(c, http.StatusBadRequest, "INVALID_RECONCILIATION", "同步图片接口不支持关联任务续查，请核对供应商记录")
+			return
+		}
+		// An already reconciled replay is handled by the store without making a
 		// supplier request, even if credentials/supply later become unavailable.
 		if detail["upstreamStatus"] == "SUBMIT_UNKNOWN" {
 			code, _ := detail["supplierCode"].(string)

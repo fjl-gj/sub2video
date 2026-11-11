@@ -201,7 +201,7 @@ export default function Workspace({ admin = false }: { admin?: boolean }) {
   }
   return (
     <AuthGate admin={admin}>
-      <SidebarProvider className="workspace-shell" style={{ '--sidebar-width': 'var(--navigation-width)' } as CSSProperties}>
+      <SidebarProvider className={pathname.startsWith('/app/create/image') ? 'workspace-shell workspace-image-canvas' : 'workspace-shell'} style={{ '--sidebar-width': 'var(--navigation-width)' } as CSSProperties}>
         <Sidebar variant="sidebar" collapsible="icon">
           <SidebarHeader className="workspace-brand">
             <SidebarMenu>

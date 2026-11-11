@@ -36,6 +36,15 @@ baseline and do not override this revision.
   within the left column; the section heading uses one row when space allows.
 - The user clarified that “人物” meant **任务**. Client navigation has only
   创作、任务、资产、钱包. Admin navigation has only 供应商、客户、任务.
+  The authorized AI-Image extension adds a creation mode inside 创作, beside
+  AI-Video. Its project canvas occupies the available workspace below the same
+  56px header; it is the explicit exception to the ordinary 1440px reading axis.
+  Pan and zoom move the canvas viewport, never grow the browser document.
+  Keep media cards and a compact bottom composer; reveal object controls and
+  generation parameters when needed. Phones use compact media controls and a
+  bottom panel. Generated updates preserve node position and current viewport.
+  Use the existing font, color and control recipes. Do not add AI-Story, audio
+  configuration or character mapping placeholders in this release.
 - Typography uses the reference's checked default **Geist**, self-hosted from
   the official distribution, with system sans-serif fallback for Chinese. No
   runtime font CDN. Font provenance and OFL are in public/fonts/geist-v1/.

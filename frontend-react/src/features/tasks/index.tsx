@@ -169,6 +169,7 @@ export function TasksPage() {
                     url={task.thumbUrl}
                     title={task.title}
                     active={["排队中", "生成中"].includes(task.status)}
+                    kind={task.kind}
                   />
                   <span className="task-tile-status">
                     <TaskStatus
@@ -193,14 +194,14 @@ export function TasksPage() {
                       to={"/app/tasks/" + encodeURIComponent(task.id)}
                       title={task.title}
                     >
-                      {task.title || "未命名镜头"}
+                      {task.title || (task.kind === "image" ? "未命名图片" : "未命名镜头")}
                     </Link>
                     <div className="task-tile-meta">
                       <span>{task.mode}</span>
                       <span>·</span>
-                      <span>{task.duration}</span>
+                      <span>{task.kind === "image" ? `${task.imageParams?.count ?? 1} 张` : task.duration}</span>
                       <span>·</span>
-                      <span>{task.resolution}</span>
+                      <span>{task.kind === "image" ? task.imageParams?.size : task.resolution}</span>
                       <span className="ml-auto font-mono">
                         ¥{task.cost.toFixed(2)}
                       </span>
@@ -228,7 +229,7 @@ export function TasksPage() {
                       </DropdownMenuItem>
                       <DropdownMenuItem asChild>
                         <Link
-                          to="/app/create"
+                          to={task.kind === "image" ? "/app/create/image" : "/app/create"}
                           search={{ fromTask: task.id }}
                         >
                           <SlidersHorizontal />

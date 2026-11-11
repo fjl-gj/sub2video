@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -960,7 +961,8 @@ func (h *AdminHandler) ListTasks(c *gin.Context) {
 			provider = "-"
 		}
 		out = append(out, gin.H{
-			"id": t.ID, "title": t.Title, "mode": t.Workflow, "modeId": t.WorkflowPublicID,
+			"kind": taskKind(t.Kind),
+			"id":   t.ID, "title": t.Title, "mode": t.Workflow, "modeId": t.WorkflowPublicID,
 			"status": t.Status, "progress": t.Progress, "resolution": t.Resolution,
 			"durationSec": t.DurationSec, "cost": t.Cost,
 			"user": t.UserName, "userEmail": t.UserEmail,
@@ -988,6 +990,23 @@ func (h *AdminHandler) GetTask(c *gin.Context) {
 		}
 		response.Fail(c, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
+	}
+	if detail["kind"] == "image" {
+		url := fmt.Sprintf("/api/v1/admin/tasks/%s/image", c.Param("id"))
+		if detail["status"] == "已完成" {
+			var results []store.ImageResult
+			raw, _ := json.Marshal(detail["results"])
+			_ = json.Unmarshal(raw, &results)
+			for i := range results {
+				results[i].URL = url
+				results[i].DownloadURL = url + "?download=true"
+			}
+			detail["results"] = results
+			detail["thumbUrl"] = url
+		} else {
+			detail["results"] = []store.ImageResult{}
+		}
+		detail["resultUrl"], detail["resultOssUrl"] = "", ""
 	}
 	response.OK(c, detail)
 }

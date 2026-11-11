@@ -169,6 +169,7 @@
   height: 100%;
   object-fit: contain;
 }
+.task-player[data-kind='image'] { background: var(--muted); }
 .task-viewer-message {
   min-height: 20rem;
   display: flex;

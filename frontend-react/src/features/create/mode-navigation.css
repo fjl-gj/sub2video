@@ -1,0 +1,9 @@
+.creation-mode-navigation { display: flex; align-items: center; gap: .25rem; }
+.creation-heading:has(.creation-mode-navigation) { position: relative; }
+.creation-heading > .creation-mode-navigation { position: absolute; inset: 0 auto auto 0; }
+@media (max-width: 47.99rem) {
+  .creation-heading:has(.creation-mode-navigation) { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+  .creation-heading > .creation-mode-navigation { position: static; }
+  .creation-mode-navigation [data-slot='button'] { padding-inline: .5rem; }
+  .creation-mode-navigation svg { display: none; }
+}

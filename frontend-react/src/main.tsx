@@ -21,6 +21,7 @@ import LoginPage from '@/features/auth/login-page'
 import './styles/index.css'
 
 const CreatePage = lazyRouteComponent(() => import('@/features/create'))
+const ImageCanvasPage = lazyRouteComponent(() => import('@/features/image-canvas'))
 const WalletPage = lazyRouteComponent(() => import('@/features/wallet'))
 const AssetsPage = lazyRouteComponent(() => import('@/features/library'))
 const TasksPage = lazyRouteComponent(() => import('@/features/tasks'))
@@ -116,6 +117,12 @@ const createRoutePage = createRoute({
   getParentRoute: () => appRoute,
   path: '/create',
   component: CreatePage,
+})
+const imageCanvasRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: '/create/image',
+  component: ImageCanvasPage,
+  validateSearch: (search: Record<string, unknown>) => ({ project: typeof search.project === 'string' ? search.project : undefined, fromTask: typeof search.fromTask === 'string' ? search.fromTask : undefined }),
 })
 const taskRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -231,6 +238,7 @@ const routeTree = rootRoute.addChildren([
   appRoute.addChildren([
     appIndex,
     createRoutePage,
+    imageCanvasRoute,
     taskRoute,
     taskDetailRoute,
     assetsRoute,

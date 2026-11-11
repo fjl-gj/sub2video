@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Clapperboard, Loader2, Play } from "lucide-react";
+import { Clapperboard, ImageIcon, Loader2, Play } from "lucide-react";
 import { useAssetBlob } from "@/features/library/asset-media";
 import "./tasks.css";
 
@@ -7,10 +7,12 @@ export function TaskMedia({
   url,
   title,
   active = false,
+  kind,
 }: {
   url?: string;
   title: string;
   active?: boolean;
+  kind?: "video" | "image";
 }) {
   const internal = !!url && url.startsWith("/api/v1/");
   const blob = useAssetBlob(internal ? url : undefined);
@@ -19,7 +21,7 @@ export function TaskMedia({
   const [imageFallback, setImageFallback] = useState("");
   const image =
     !!source &&
-    (/\.(png|jpe?g|webp|gif|avif)(?:[?#]|$)/i.test(url || "") ||
+    (kind === "image" || /\.(png|jpe?g|webp|gif|avif)(?:[?#]|$)/i.test(url || "") ||
       imageFallback === source);
   if (!source || failed === source)
     return (
@@ -27,7 +29,7 @@ export function TaskMedia({
         {active ? (
           <Loader2 className="size-6 animate-spin" />
         ) : (
-          <Clapperboard className="size-7" />
+          kind === "image" ? <ImageIcon className="size-7" /> : <Clapperboard className="size-7" />
         )}
       </span>
     );

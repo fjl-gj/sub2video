@@ -28,6 +28,9 @@ export type AdminCustomer = {
 }
 
 export type AdminTask = {
+  kind?: 'video' | 'image'
+  imageParams?: { modelId: string; modelCode: string; size: string; quality: string; count: number }
+  results?: { id: string; url: string; downloadUrl?: string; mimeType: string; width?: number; height?: number }[]
   id: string
   title: string
   mode: string
@@ -43,6 +46,24 @@ export type AdminTask = {
   upstreamStatus: string
   failReason: string
   time: string
+}
+
+export type ImagePrice = { size: string; quality: string; pricePerImage: number }
+export type ImageModelSettings = {
+  id: string
+  name: string
+  enabled: boolean
+  sizes: string[]
+  qualities: string[]
+  supportsReference: boolean
+  prices: ImagePrice[]
+}
+export type ImageSettings = {
+  revision: number
+  enabled: boolean
+  baseUrl: string
+  apiKeyConfigured: boolean
+  models: ImageModelSettings[]
 }
 
 export type AdminTaskDetail = AdminTask & {

@@ -12,6 +12,7 @@ import (
 )
 
 type Task struct {
+	Kind           string
 	ID             string
 	Title          string
 	Workflow       string
@@ -57,7 +58,7 @@ type TaskSavedDestination struct {
 
 // Keep creator actions aligned with the cancellation transaction. These
 // expressions expose only decisions, never the underlying execution details.
-const providerTaskInFlightSQL = `execution_mode='provider' AND (submit_started OR submit_uncertain OR upstream_task_id<>'')`
+const providerTaskInFlightSQL = `execution_mode IN ('provider','image_api') AND (submit_started OR submit_uncertain OR upstream_task_id<>'')`
 const taskClientActionsSQL = `status IN ('queued','running') AND NOT (` + providerTaskInFlightSQL + `),
 status IN ('queued','running') AND (submit_uncertain OR upstream_status='SUBMIT_UNKNOWN')`
 
@@ -379,7 +380,7 @@ func (s *Store) ListTasksMatching(ctx context.Context, userID int64, statusCNFil
 	}
 
 	query := `SELECT public_id, title, workflow, status, progress, duration_sec, resolution, cost::float8, thumb_url, saved_to_project, completed_at, created_at, updated_at,
-` + taskClientActionsSQL + `
+` + taskClientActionsSQL + `, task_kind
 FROM generation_tasks ` + filter
 	args := []any{userID, keyword}
 	if statusCNFilter != "" && statusCNFilter != "全部" {
@@ -409,11 +410,13 @@ FROM generation_tasks ` + filter
 	items := make([]Task, 0)
 	for rows.Next() {
 		var canCancel, reviewRequired bool
-		t, err := scanTask(rows, &canCancel, &reviewRequired)
+		var kind string
+		t, err := scanTask(rows, &canCancel, &reviewRequired, &kind)
 		if err != nil {
 			return nil, 0, nil, err
 		}
 		t.CanCancel, t.ReviewRequired = canCancel, reviewRequired
+		t.Kind = kind
 		items = append(items, *t)
 	}
 	return items, total, counts, rows.Err()

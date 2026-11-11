@@ -75,17 +75,20 @@ func (s *Store) ReconcileTaskSubmission(ctx context.Context, actorID int64, task
 		return nil, ErrReconciliationForbidden
 	}
 	var taskID int64
-	var status, upstreamStatus, supplierCode, requestID string
+	var status, upstreamStatus, supplierCode, requestID, executionMode string
 	var uncertain bool
 	var cost float64
-	err = tx.QueryRow(ctx, `SELECT id,status,upstream_status,submit_uncertain,supplier_code,provider_request_id,cost::float8
-FROM generation_tasks WHERE public_id=$1 AND execution_mode='provider' FOR UPDATE`, taskPublicID).
-		Scan(&taskID, &status, &upstreamStatus, &uncertain, &supplierCode, &requestID, &cost)
+	err = tx.QueryRow(ctx, `SELECT id,status,upstream_status,submit_uncertain,supplier_code,provider_request_id,cost::float8,execution_mode
+FROM generation_tasks WHERE public_id=$1 AND execution_mode IN ('provider','image_api') FOR UPDATE`, taskPublicID).
+		Scan(&taskID, &status, &upstreamStatus, &uncertain, &supplierCode, &requestID, &cost, &executionMode)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	if executionMode == "image_api" && in.Action != "refund" {
+		return nil, ErrReconciliationInput
 	}
 	var previous []byte
 	err = tx.QueryRow(ctx, `SELECT details FROM admin_audit_logs WHERE target_type='task' AND target_id=$1 AND action='task.reconcile'
@@ -133,7 +136,7 @@ ORDER BY id DESC LIMIT 1`, taskPublicID).Scan(&previous)
 	} else {
 		// An accepted task ID is positive evidence of acceptance. It cannot be
 		// discarded by the "not accepted" refund action.
-		if requestID != "" {
+		if requestID != "" && executionMode != "image_api" {
 			return nil, ErrReconciliationConflict
 		}
 		err = failTaskUpstreamTx(ctx, tx, taskID, "管理员核对：供应商明确未受理，终止并退款", "")

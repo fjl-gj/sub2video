@@ -1,4 +1,8 @@
 export type TaskItem = {
+  kind?: "video" | "image";
+  projectId?: string;
+  imageParams?: { modelId: string; modelCode: string; size: string; quality: string; count: number };
+  results?: { id: string; url: string; downloadUrl?: string; mimeType: string; width?: number; height?: number }[];
   id: string;
   title: string;
   mode: string;

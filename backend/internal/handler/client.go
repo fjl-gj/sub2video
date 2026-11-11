@@ -142,6 +142,9 @@ func clientCreationError(err error) (int, string, string) {
 	if errors.Is(err, store.ErrPromptRequired) {
 		return http.StatusBadRequest, "PROMPT_REQUIRED", store.ErrPromptRequired.Error()
 	}
+	if errors.Is(err, store.ErrImageRequestConflict) {
+		return http.StatusConflict, "IDEMPOTENCY_CONFLICT", store.ErrImageRequestConflict.Error()
+	}
 	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrDirectorConflict) || errors.Is(err, store.ErrDirectorShotMissing) ||
 		errors.Is(err, store.ErrDirectorInvalid) || errors.Is(err, store.ErrDirectorReference) || errors.Is(err, store.ErrDirectorTask) || errors.Is(err, store.ErrDirectorSelection) {
 		return directorError(err)
@@ -385,6 +388,10 @@ func (h *ClientHandler) ListTasks(c *gin.Context) {
 }
 
 func (h *ClientHandler) GetTask(c *gin.Context) {
+	if kind, err := h.Store.TaskKind(c.Request.Context(), c.Param("id")); err == nil && kind == "image" {
+		h.GetImage(c)
+		return
+	}
 	user := middleware.CurrentUser(c)
 	task, err := h.Store.GetClientTaskDetail(c.Request.Context(), user.ID, c.Param("id"))
 	if err != nil {
@@ -576,20 +583,36 @@ func clientTicketDTO(t *store.Ticket) gin.H {
 
 func taskDTO(t *store.Task) gin.H {
 	return gin.H{
-		"id": t.ID, "title": t.Title, "mode": t.Workflow, "status": t.Status,
+		"kind": taskKind(t.Kind),
+		"id":   t.ID, "title": t.Title, "mode": t.Workflow, "status": t.Status,
 		"progress": t.Progress, "duration": fmt.Sprintf("%d 秒", t.DurationSec),
 		"resolution": t.Resolution, "cost": t.Cost, "thumbUrl": t.ThumbURL,
 	}
 }
 
 func taskListDTO(t *store.Task) gin.H {
+	if t.Kind == "image" {
+		thumb := ""
+		if t.Status == "已完成" {
+			thumb = fmt.Sprintf("/api/v1/client/images/tasks/%s/result", t.ID)
+		}
+		return gin.H{"id": t.ID, "kind": "image", "title": t.Title, "mode": t.Workflow, "status": t.Status, "progress": t.Progress, "duration": "1 张", "durationSec": 0, "resolution": t.Resolution, "cost": t.Cost, "time": t.UpdatedAt.Local().Format("01-02 15:04"), "thumbUrl": thumb, "savedToProject": t.SavedToProject, "canCancel": t.CanCancel, "reviewRequired": t.ReviewRequired}
+	}
 	return gin.H{
-		"id": t.ID, "title": t.Title, "mode": t.Workflow, "status": t.Status,
+		"kind": taskKind(t.Kind),
+		"id":   t.ID, "title": t.Title, "mode": t.Workflow, "status": t.Status,
 		"progress": t.Progress, "duration": fmt.Sprintf("%d 秒", t.DurationSec),
 		"resolution": t.Resolution, "cost": t.Cost, "time": t.UpdatedAt.Local().Format("01-02 15:04"),
 		"thumbUrl": t.ThumbURL, "savedToProject": t.SavedToProject,
 		"canCancel": t.CanCancel, "reviewRequired": t.ReviewRequired,
 	}
+}
+
+func taskKind(kind string) string {
+	if kind == "image" {
+		return "image"
+	}
+	return "video"
 }
 
 func clientTaskDetailDTO(task *store.ClientTaskDetail) gin.H {
@@ -598,7 +621,8 @@ func clientTaskDetailDTO(task *store.ClientTaskDetail) gin.H {
 		failureReason = "提交结果正在核对，请勿重复提交；如需帮助请联系客服"
 	}
 	out := gin.H{
-		"id": task.ID, "title": task.Title, "mode": task.Workflow, "status": task.Status,
+		"kind": "video",
+		"id":   task.ID, "title": task.Title, "mode": task.Workflow, "status": task.Status,
 		"progress": task.Progress, "duration": fmt.Sprintf("%d 秒", task.DurationSec),
 		"modeId": task.ModeID, "carrierId": task.CarrierID, "modelId": task.ModelID,
 		"prompt": task.Prompt, "sourceMeta": task.SourceMeta,

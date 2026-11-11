@@ -1,0 +1,322 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
+import axios from 'axios'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate, useSearch } from '@tanstack/react-router'
+import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, useReactFlow, type NodeChange } from '@xyflow/react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, Copy, Download, Expand, FileImage, FolderPlus, Hand, ImagePlus, Loader2, Maximize2, MousePointer2, Plus, Redo2, RefreshCw, Save, SlidersHorizontal, Trash2, Type, Undo2, Video, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { toast } from 'sonner'
+import { api, errorMessage } from '@/lib/api'
+import { getAuthSession } from '@/lib/auth-session'
+import { useAuth } from '@/lib/auth'
+import { PageError } from '@/components/page-shell'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { AssetPicker } from '@/features/create/asset-picker'
+import { CreationModeNavigation } from '@/features/create/mode-navigation'
+import { requestId } from '@/features/create/pending'
+import type { AssetSource } from '@/features/create/types'
+import { AssetImage, downloadAsset } from '@/features/library/asset-media'
+import type { ProjectList } from '@/features/library/types'
+import { MediaNode, useImageTask, type CanvasMediaNode } from './media-node'
+import { clearImagePending, loadImagePending, reserveImagePending } from './pending'
+import { useCanvasDocument } from './use-canvas-document'
+import { emptyImageDraft, resultPath, type CanvasDocument, type CanvasItem, type ImageCatalog, type ImageEstimate, type ImagePending, type ImageTask } from './types'
+import '@xyflow/react/dist/style.css'
+import '@/features/create/create.css'
+import './image-canvas.css'
+
+const nodeTypes = { media: MediaNode }
+const imageSourcePath = (id: string) => `/client/assets/${encodeURIComponent(id)}`
+const qualityName: Record<string, string> = { auto: '自动', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高' }
+const safeId = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : ''
+
+export default function ImageCanvasPage() {
+  const search = useSearch({ strict: false }) as Record<string, unknown>
+  const [selectedProject, setSelectedProject] = useState(() => safeId(search.project))
+  const [newProject, setNewProject] = useState(false)
+  const [name, setName] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [projectError, setProjectError] = useState('')
+  const [reload, setReload] = useState(0)
+  const client = useQueryClient()
+  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get<ProjectList>('/client/projects', { trashed: false }) })
+  const projectId = projects.data?.items.some(project => project.id === selectedProject) ? selectedProject : projects.data?.currentProjectId || projects.data?.items[0]?.id || ''
+  const canvas = useQuery({ queryKey: ['image-canvas', projectId, reload], queryFn: () => api.get<CanvasDocument>(`/client/projects/${encodeURIComponent(projectId)}/canvas`), enabled: !!projectId, staleTime: Infinity })
+  function selectProject(id: string) {
+    setSelectedProject(id)
+    const url = new URL(window.location.href)
+    url.searchParams.set('project', id)
+    url.searchParams.delete('fromTask')
+    window.history.replaceState(null, '', url.pathname + url.search)
+  }
+  async function createProject(event: FormEvent) {
+    event.preventDefault()
+    if (!name.trim() || creating) return
+    setCreating(true); setProjectError('')
+    try {
+      const result = await api.post<{ project: { id: string } }>('/client/projects', { name: name.trim(), desc: '' })
+      await client.invalidateQueries({ queryKey: ['projects'] })
+      selectProject(result.project.id); setNewProject(false); setName('')
+    } catch (cause) { setProjectError(errorMessage(cause)) }
+    finally { setCreating(false) }
+  }
+  const projectControls = <div className="image-canvas-project-controls"><Label htmlFor="canvas-project" className="sr-only">画布项目</Label><Select value={projectId} onValueChange={selectProject}><SelectTrigger id="canvas-project"><SelectValue placeholder="选择项目" /></SelectTrigger><SelectContent>{projects.data?.items.map(project => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}</SelectContent></Select><Button variant="ghost" size="icon" aria-label="新建画布项目" title="新建项目" onClick={() => setNewProject(true)}><FolderPlus /></Button></div>
+  return <>
+    {projects.error ? <PageError error={projects.error} retry={() => { void projects.refetch() }} /> : !projectId ? <section className="image-canvas-setup"><FileImage /><h1>图片画布</h1>{projects.isPending ? <p role="status">正在读取项目…</p> : <Button onClick={() => setNewProject(true)}><Plus />新建项目</Button>}</section> : canvas.error ? <div className="image-canvas-setup">{projectControls}<PageError error={canvas.error} retry={() => { void canvas.refetch() }} /></div> : !canvas.data ? <section className="image-canvas-setup" role="status"><Loader2 className="animate-spin" />正在打开画布…</section> : <ReactFlowProvider key={`${projectId}:${reload}`}><CanvasEditor projectId={projectId} initial={{ ...canvas.data, draft: { ...emptyImageDraft, ...canvas.data.draft } }} projectControls={projectControls} fromTask={safeId(search.fromTask)} onReload={() => setReload(value => value + 1)} /></ReactFlowProvider>}
+    <Dialog open={newProject} onOpenChange={value => { if (!creating) setNewProject(value) }}><DialogContent><DialogHeader><DialogTitle>新建项目</DialogTitle><DialogDescription>图片画布与视频资产保存在同一项目中。</DialogDescription></DialogHeader><form onSubmit={event => { void createProject(event) }} className="space-y-4"><div className="space-y-2"><Label htmlFor="image-project-name">项目名称</Label><Input id="image-project-name" maxLength={80} value={name} onChange={event => setName(event.target.value)} required disabled={creating} /></div>{projectError && <p role="alert" className="image-canvas-error">{projectError}</p>}<DialogFooter><Button type="button" variant="outline" disabled={creating} onClick={() => setNewProject(false)}>取消</Button><Button type="submit" disabled={creating || !name.trim()}>{creating && <Loader2 className="animate-spin" />}创建项目</Button></DialogFooter></form></DialogContent></Dialog>
+  </>
+}
+
+function CanvasEditor({ projectId, initial, projectControls, fromTask, onReload }: { projectId: string; initial: CanvasDocument; projectControls: React.ReactNode; fromTask: string; onReload: () => void }) {
+  const auth = useAuth()
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const flow = useReactFlow<CanvasMediaNode>()
+  const document = useCanvasDocument(projectId, initial)
+  const draft = document.value.draft || emptyImageDraft
+  const catalog = useQuery({ queryKey: ['image-catalog'], queryFn: () => api.get<ImageCatalog>('/client/images/catalog') })
+  const model = draft.modelId ? catalog.data?.models.find(item => item.id === draft.modelId) : catalog.data?.models[0]
+  const size = draft.size ? model?.sizes.includes(draft.size) ? draft.size : '' : model?.sizes[0] || ''
+  const quality = draft.quality ? model?.qualities.includes(draft.quality) ? draft.quality : '' : model?.qualities[0] || ''
+  const references = draft.sourceMeta?.refs || []
+  const [selection, setSelection] = useState<string[]>([])
+  const [hand, setHand] = useState(false)
+  const [assetPicker, setAssetPicker] = useState(false)
+  const [assetPurpose, setAssetPurpose] = useState<'canvas' | 'reference'>('canvas')
+  const [parameters, setParameters] = useState(false)
+  const [composerExpanded, setComposerExpanded] = useState(() => window.matchMedia('(min-width: 768px)').matches)
+  const [preview, setPreview] = useState<CanvasItem | null>(null)
+  const [noteOpen, setNoteOpen] = useState(false)
+  const [note, setNote] = useState('')
+  const [estimate, setEstimate] = useState<ImageEstimate | null>(null)
+  const [estimating, setEstimating] = useState(false)
+  const [estimateError, setEstimateError] = useState('')
+  const [confirm, setConfirm] = useState(false)
+  const [submitting, setSubmitting] = useState(false)
+  const [pending, setPending] = useState<ImagePending | null>(null)
+  const [pendingReady, setPendingReady] = useState(false)
+  const [pendingError, setPendingError] = useState('')
+  const [saveAction, setSaveAction] = useState<{ item: CanvasItem; action: 'save' | 'reference' | 'video' } | null>(null)
+  const [savingAsset, setSavingAsset] = useState(false)
+  const [assetError, setAssetError] = useState('')
+  const [localFile, setLocalFile] = useState<File | null>(null)
+  const [uploading, setUploading] = useState(false)
+  const [restoreDismissed, setRestoreDismissed] = useState('')
+  const fileInput = useRef<HTMLInputElement>(null)
+  const quoteSequence = useRef(0)
+  const pendingKey = `${auth.user?.id || ''}:${projectId}`
+  const selected = document.value.nodes.find(item => selection.includes(item.id))
+  const selectedTask = useImageTask(selected?.taskId)
+  const previewTask = useImageTask(preview?.taskId)
+  const original = useImageTask(fromTask && restoreDismissed !== fromTask ? fromTask : undefined)
+  const locked = document.conflict || submitting || !pendingReady || !!pending
+  const fingerprint = JSON.stringify([projectId, model?.id, size, quality, references])
+  const quoteKey = useRef('')
+  const hasQuote = !!estimate && quoteKey.current === fingerprint
+  const canGenerate = !locked && !!catalog.data?.available && !!model && !!size && !!quality && !!draft.prompt.trim() && (!references.length || !!model.supportsReference)
+
+  useEffect(() => {
+    let active = true
+    setPendingReady(false)
+    void loadImagePending(pendingKey).then(value => { if (active) { setPending(value); setPendingReady(true) } }).catch(cause => { if (active) { setPendingError(errorMessage(cause)); setPendingReady(false) } })
+    return () => { active = false }
+  }, [pendingKey])
+
+  const onPreview = useCallback((item: CanvasItem) => setPreview(item), [])
+  const nodes = useMemo<CanvasMediaNode[]>(() => document.value.nodes.map(item => ({ id: item.id, type: 'media', position: { x: item.x, y: item.y }, style: { width: item.width }, selected: selection.includes(item.id), data: { item, onPreview }, ariaLabel: item.text || '图片', draggable: !document.conflict })), [document.value.nodes, document.conflict, onPreview, selection])
+
+  function centerPosition() {
+    const bounds = flow.getViewport()
+    const stage = window.document.querySelector('.image-canvas-stage')?.getBoundingClientRect()
+    return stage ? flow.screenToFlowPosition({ x: stage.left + stage.width / 2 - 128, y: stage.top + Math.max(16, stage.height / 2 - 156) }) : { x: -bounds.x + 48, y: -bounds.y + 48 }
+  }
+  function addItem(patch: Partial<CanvasItem>) {
+    const point = selected ? { x: selected.x + selected.width + 32, y: selected.y } : centerPosition()
+    const item: CanvasItem = { id: `node_${requestId()}`, type: 'image', x: point.x, y: point.y, width: 256, height: 312, ...patch }
+    document.setNodes(items => [...items, item])
+    setSelection([item.id])
+    return item
+  }
+  function changeNodes(changes: NodeChange<CanvasMediaNode>[]) {
+    const positions = changes.filter(change => change.type === 'position')
+    const removed = changes.filter(change => change.type === 'remove').map(change => change.id)
+    const selections = changes.filter(change => change.type === 'select')
+    if (selections.length) setSelection(previous => { const next = new Set(previous); for (const change of selections) { if (change.selected) next.add(change.id); else next.delete(change.id) } return [...next] })
+    if (document.conflict) return
+    if (removed.length) document.setNodes(items => items.filter(item => !removed.includes(item.id)))
+    if (positions.length) document.setNodes(items => items.map(item => { const change = positions.find(position => position.id === item.id); return change?.position ? { ...item, x: change.position.x, y: change.position.y } : item }), false)
+  }
+  function removeSelected() {
+    if (document.conflict) return
+    document.setNodes(items => items.filter(item => !selection.includes(item.id)))
+    setSelection([])
+  }
+  function moveSelected(x: number, y: number) {
+    document.setNodes(items => items.map(item => selection.includes(item.id) ? { ...item, x: item.x + x, y: item.y + y } : item))
+  }
+  function addReference(id: string, type: 'asset' | 'upload' = 'asset') {
+    if (locked) return
+    if (references.length >= (catalog.data?.maxReferences || 4)) { toast.error('参考图片已达到当前上限'); return }
+    if (references.some(item => item.id === id && item.type === type)) return
+    document.setDraft({ sourceMeta: { refs: [...references, { type, id }] } })
+    setComposerExpanded(true)
+  }
+  function selectAsset(source: AssetSource) {
+    if (assetPurpose === 'reference') addReference(source.id)
+    else addItem({ assetId: source.id, text: source.name })
+  }
+  async function estimatePrice() {
+    if (!canGenerate || estimating) return
+    const sequence = ++quoteSequence.current
+    const key = fingerprint
+    setEstimating(true); setEstimateError('')
+    try {
+      const quote = await api.post<ImageEstimate>('/client/images/estimate', { modelId: model!.id, size, quality, count: 1, ...(references.length ? { sourceMeta: { refs: references } } : {}) })
+      if (sequence !== quoteSequence.current) return
+      quoteKey.current = key; setEstimate(quote); setPendingError('')
+    } catch (cause) { if (sequence === quoteSequence.current) { setEstimate(null); setEstimateError(errorMessage(cause)) } }
+    finally { if (sequence === quoteSequence.current) setEstimating(false) }
+  }
+  async function acceptTask(value: ImagePending, task: ImageTask) {
+    client.setQueryData(['image-task', task.id], task)
+    document.setNodes(items => {
+      const existing = items.find(item => item.id === value.nodeId)
+      return existing ? items.map(item => item.id === value.nodeId ? { ...item, taskId: task.id, clientRequestId: undefined, text: task.title || value.request.title } : item) : [...items, { id: value.nodeId, type: 'image', ...centerPosition(), width: 256, height: 312, taskId: task.id, text: task.title || value.request.title }]
+    }, false)
+    await clearImagePending(pendingKey, value.request.clientRequestId)
+    setPending(null); setPendingError('')
+    await Promise.all([client.invalidateQueries({ queryKey: ['wallet'] }), client.invalidateQueries({ queryKey: ['tasks'] })])
+    void document.save()
+  }
+  async function postPending(value: ImagePending) {
+    const sessionId = getAuthSession().id
+    setSubmitting(true); setPendingError('')
+    try {
+      const result = await api.post<{ task: ImageTask }>('/client/images/tasks', value.request)
+      if (getAuthSession().id !== sessionId) return
+      await acceptTask(value, result.task)
+      setConfirm(false); setEstimate(null)
+      toast.success('图片任务已创建')
+    } catch (cause) {
+      if (getAuthSession().id !== sessionId) return
+      const code = axios.isAxiosError(cause) ? (cause.response?.data as { code?: string })?.code : ''
+      // These receipts are returned before task creation. An unknown response or
+      // an idempotency conflict must retain its original request for recovery.
+      const definite = !!code && ['BAD_REQUEST', 'INSUFFICIENT_BALANCE', 'PROMPT_REQUIRED', 'UNAVAILABLE_COMBINATION', 'PRICING_CHANGED', 'IMAGE_UNAVAILABLE', 'NOT_FOUND'].includes(code)
+      if (definite) {
+        await clearImagePending(pendingKey, value.request.clientRequestId)
+        setPending(null); setConfirm(false); setEstimate(null)
+        document.setNodes(items => items.filter(item => item.id !== value.nodeId), false)
+        await client.invalidateQueries({ queryKey: ['image-catalog'] })
+      }
+      setPendingError(errorMessage(cause, '提交结果尚未确认，请核对原请求。'))
+    } finally { setSubmitting(false) }
+  }
+  async function submit() {
+    if (!canGenerate || !hasQuote || !estimate || submitting) return
+    setSubmitting(true)
+    const nodeId = `node_${requestId()}`
+    const value: ImagePending = { nodeId, request: { projectId, modelId: model!.id, prompt: draft.prompt.trim(), title: draft.prompt.trim().slice(0, 60), size, quality, count: 1, ...(references.length ? { sourceMeta: { refs: references } } : {}), clientRequestId: requestId(), pricingRevision: estimate.pricingRevision } }
+    try {
+      await reserveImagePending(pendingKey, value)
+      setPending(value)
+      addItem({ id: nodeId, clientRequestId: value.request.clientRequestId, text: value.request.title })
+      await postPending(value)
+    } catch (cause) { setPendingError(errorMessage(cause)); setSubmitting(false) }
+  }
+  async function recoverPending() {
+    if (!pending || submitting) return
+    setSubmitting(true); setPendingError('')
+    try {
+      const found = await api.get<{ items: ImageTask[] }>('/client/images/tasks', { clientRequestId: pending.request.clientRequestId })
+      if (found.items[0]) { await acceptTask(pending, found.items[0]); setSubmitting(false) }
+      else await postPending(pending)
+    } catch (cause) { setPendingError(errorMessage(cause)); setSubmitting(false) }
+  }
+  function afterAsset(item: CanvasItem, assetId: string, action: 'save' | 'reference' | 'video') {
+    document.setNodes(items => items.map(node => node.id === item.id ? { ...node, assetId } : node), false)
+    if (action === 'reference') addReference(assetId)
+    if (action === 'video') void navigate({ to: '/app/create', search: { fromImage: assetId } })
+  }
+  function actionFor(item: CanvasItem, action: 'save' | 'reference' | 'video') {
+    if (item.assetId) { afterAsset(item, item.assetId, action); if (action === 'save') toast.success('图片已在资产中'); return }
+    if (!item.taskId) return
+    setAssetError(''); setSaveAction({ item, action })
+  }
+  async function saveAsset() {
+    if (!saveAction?.item.taskId || savingAsset) return
+    setSavingAsset(true); setAssetError('')
+    try {
+      const result = await api.post<{ asset: { id: string }; path: string[] }>(`/client/tasks/${encodeURIComponent(saveAction.item.taskId)}/save-to-project`, { projectId })
+      if (!result.asset?.id) throw new Error('资产保存未返回有效编号，请重试。')
+      afterAsset(saveAction.item, result.asset.id, saveAction.action)
+      setSaveAction(null)
+      await client.invalidateQueries({ queryKey: ['projects'] })
+      toast.success('图片已保存到项目资产')
+    } catch (cause) { setAssetError(errorMessage(cause)) }
+    finally { setSavingAsset(false) }
+  }
+  function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024 || !file.size) { toast.error('请选择12MB以内的JPG、PNG或WebP图片'); return }
+    setAssetError(''); setLocalFile(file)
+  }
+  async function uploadFile() {
+    if (!localFile || uploading) return
+    setUploading(true); setAssetError('')
+    try {
+      const form = new FormData(); form.append('file', localFile)
+      const result = await api.upload<{ item: { id: string; name: string } }>(`/client/projects/${encodeURIComponent(projectId)}/uploads?path=${encodeURIComponent('资产/素材')}`, form)
+      addItem({ assetId: result.item.id, text: result.item.name }); setLocalFile(null)
+      await client.invalidateQueries({ queryKey: ['projects'] })
+    } catch (cause) { setAssetError(errorMessage(cause)) }
+    finally { setUploading(false) }
+  }
+  async function download(item: CanvasItem) {
+    try {
+      const task = item.taskId ? await client.fetchQuery({ queryKey: ['image-task', item.taskId], queryFn: () => api.get<ImageTask>(`/client/images/tasks/${encodeURIComponent(item.taskId!)}`) }) : undefined
+      const path = item.assetId ? imageSourcePath(item.assetId) : task?.results?.[0]?.downloadUrl || resultPath(task)
+      if (!path) return
+      await downloadAsset(path, (item.text || '图片').replace(/[\\/:*?"<>|]/g, '_') + '.png')
+    }
+    catch (cause) { toast.error(errorMessage(cause, '下载失败，请重试。')) }
+  }
+  const selectedHasImage = !!selected?.assetId || !!resultPath(selectedTask.data)
+  const previewPath = preview?.assetId ? imageSourcePath(preview.assetId) : resultPath(previewTask.data)
+  return <section className="image-canvas" aria-label="图片创作工作台">
+    <header className="image-canvas-header"><div className="image-canvas-header-title"><h1>图片画布</h1><span className="image-canvas-save-state" aria-live="polite">{document.conflict ? '保存冲突' : document.error ? '未保存' : document.saving || document.dirty ? '正在保存' : <><Check />已保存</>}</span></div>{projectControls}<CreationModeNavigation image /></header>
+    {(document.error || pendingError || pending || catalog.error) && <div className="image-canvas-notices" role="status">{document.error && <div><span>{document.conflict ? '画布已在其他页面更新，请读取最新版本。' : document.error}</span><Button variant="outline" size="sm" onClick={() => { if (document.conflict) { if (window.confirm('读取最新画布会替换本页尚未保存的修改，是否继续？')) onReload() } else void document.save() }}>{document.conflict ? '读取最新画布' : '重试保存'}</Button></div>}{(pending || pendingError) && <div><span>{pendingError || '有一笔图片提交需要核对。'}</span>{pending && <Button variant="outline" size="sm" disabled={submitting} onClick={() => { void recoverPending() }}>{submitting && <Loader2 className="animate-spin" />}恢复原请求</Button>}</div>}{catalog.error && <div><span>{errorMessage(catalog.error)}</span><Button variant="outline" size="sm" onClick={() => { void catalog.refetch() }}>重新读取模型</Button></div>}</div>}
+    <div className="image-canvas-stage">
+      <ReactFlow<CanvasMediaNode> nodes={nodes} nodeTypes={nodeTypes} onNodesChange={changeNodes} defaultViewport={initial.viewport} onMoveEnd={(_event, viewport) => document.setViewport(viewport)} onNodeDragStart={document.remember} nodesConnectable={false} edgesFocusable={false} nodesDraggable={!hand && !document.conflict} selectionOnDrag={!hand} panOnDrag={hand ? true : [1, 2]} panOnScroll zoomOnDoubleClick={false} minZoom={.2} maxZoom={2} onlyRenderVisibleElements deleteKeyCode={null} aria-label="图片画布" proOptions={{ hideAttribution: true }}>
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1} />
+      </ReactFlow>
+      {!document.value.nodes.length && <div className="image-canvas-empty"><FileImage /><p>从一张图片开始</p><Button variant="outline" onClick={() => fileInput.current?.click()}><ImagePlus />上传图片</Button></div>}
+      <div className="image-canvas-tools" aria-label="画布工具"><Button variant={hand ? 'ghost' : 'secondary'} size="icon" aria-label="选择工具" title="选择" onClick={() => setHand(false)}><MousePointer2 /></Button><Button variant={hand ? 'secondary' : 'ghost'} size="icon" aria-label="移动画布工具" title="移动画布" onClick={() => setHand(true)}><Hand /></Button><span /><Button variant="ghost" size="icon" aria-label="上传图片到画布" title="上传图片" disabled={document.conflict} onClick={() => fileInput.current?.click()}><ImagePlus /></Button><Button variant="ghost" size="icon" aria-label="从资产添加图片" title="从资产添加" disabled={document.conflict} onClick={() => { setAssetPurpose('canvas'); setAssetPicker(true) }}><Plus /></Button><Button variant="ghost" size="icon" aria-label="添加文本" title="添加文本" disabled={document.conflict} onClick={() => { setNote(''); setNoteOpen(true) }}><Type /></Button></div>
+      <div className="image-canvas-view-tools" aria-label="画布视图"><Button variant="ghost" size="icon" aria-label="撤销画布操作" title="撤销" disabled={!document.undoCount || document.conflict} onClick={document.undo}><Undo2 /></Button><Button variant="ghost" size="icon" aria-label="重做画布操作" title="重做" disabled={!document.redoCount || document.conflict} onClick={document.redo}><Redo2 /></Button><span /><Button variant="ghost" size="icon" aria-label="缩小画布" title="缩小" onClick={() => { void flow.zoomOut() }}><ZoomOut /></Button><Button variant="ghost" size="icon" aria-label="放大画布" title="放大" onClick={() => { void flow.zoomIn() }}><ZoomIn /></Button><Button variant="ghost" size="icon" aria-label="适应全部图片" title="适应全部" onClick={() => { void flow.fitView({ padding: .25, maxZoom: 1 }) }}><Expand /></Button></div>
+      {selected && <div className="image-canvas-selection-tools" aria-label="选中内容操作"><span>{selection.length > 1 ? `已选 ${selection.length} 项` : selected.text || '图片'}</span><Button variant="ghost" size="icon" aria-label="向左移动选中内容" title="左移" onClick={() => moveSelected(-32, 0)} disabled={document.conflict}><ArrowLeft /></Button><Button variant="ghost" size="icon" aria-label="向右移动选中内容" title="右移" onClick={() => moveSelected(32, 0)} disabled={document.conflict}><ArrowRight /></Button><Button variant="ghost" size="icon" aria-label="向上移动选中内容" title="上移" onClick={() => moveSelected(0, -32)} disabled={document.conflict}><ArrowUp /></Button><Button variant="ghost" size="icon" aria-label="向下移动选中内容" title="下移" onClick={() => moveSelected(0, 32)} disabled={document.conflict}><ArrowDown /></Button><Button variant="ghost" size="icon" aria-label="复制选中内容" title="复制" disabled={document.conflict} onClick={() => { const copies = document.value.nodes.filter(item => selection.includes(item.id)).map(item => ({ ...item, id: `node_${requestId()}`, x: item.x + 32, y: item.y + 32 })); document.setNodes(items => [...items, ...copies]); setSelection(copies.map(item => item.id)) }}><Copy /></Button>{selectedHasImage && <><Button variant="ghost" size="icon" aria-label="查看选中图片" title="查看" onClick={() => setPreview(selected)}><Maximize2 /></Button><Button variant="ghost" size="icon" aria-label="下载选中图片" title="下载" onClick={() => { void download(selected) }}><Download /></Button><Button variant="ghost" size="icon" aria-label="保存图片到资产" title="保存资产" disabled={document.conflict} onClick={() => actionFor(selected, 'save')}><Save /></Button><Button variant="ghost" size="icon" aria-label="将图片用作参考" title="用作参考" disabled={locked} onClick={() => actionFor(selected, 'reference')}><ImagePlus /></Button><Button variant="ghost" size="icon" aria-label="用图片生成视频" title="生成视频" disabled={document.conflict} onClick={() => actionFor(selected, 'video')}><Video /></Button></>}<Button variant="ghost" size="icon" aria-label="从画布移除选中内容" title="移除画布内容" disabled={document.conflict} onClick={removeSelected}><Trash2 /></Button></div>}
+    </div>
+    <div className="image-canvas-composer" data-expanded={composerExpanded}>
+      <div className="image-canvas-composer-heading"><span>图片创作</span><Button variant="ghost" size="icon-sm" aria-label={composerExpanded ? '收起图片创作栏' : '展开图片创作栏'} onClick={() => setComposerExpanded(value => !value)}>{composerExpanded ? <X /> : <SlidersHorizontal />}</Button></div>
+      {composerExpanded && <><div className="image-canvas-prompt"><Label htmlFor="image-prompt" className="sr-only">图片描述</Label><textarea id="image-prompt" className="scroll-surface" maxLength={4000} value={draft.prompt} disabled={locked} onChange={event => document.setDraft({ prompt: event.target.value })} placeholder="描述想生成的画面…" /></div>
+        {!!references.length && <div className="image-canvas-references" aria-label="参考图片">{references.map((reference, index) => <div className="image-canvas-reference" key={`${reference.type}:${reference.id}`}><AssetImage path={reference.type === 'asset' ? imageSourcePath(reference.id) : `/client/uploads/${encodeURIComponent(reference.id)}`} name={`参考图片 ${index + 1}`} /><Button variant="secondary" size="icon-sm" aria-label={`移除参考图片 ${index + 1}`} disabled={locked} onClick={() => document.setDraft({ sourceMeta: { refs: references.filter((_item, at) => at !== index) } })}><X /></Button></div>)}</div>}
+        <div className="image-canvas-composer-controls"><Button variant="ghost" size="icon" aria-label="添加资产参考图片" title="添加参考图" disabled={locked || references.length >= (catalog.data?.maxReferences || 4)} onClick={() => { setAssetPurpose('reference'); setAssetPicker(true) }}><ImagePlus /></Button><Label htmlFor="image-model" className="sr-only">图片模型</Label><Select value={model?.id || ''} onValueChange={modelId => document.setDraft({ modelId, size: '', quality: '' })} disabled={locked || !catalog.data?.models.length}><SelectTrigger id="image-model" className="image-canvas-model-select"><SelectValue placeholder={catalog.isPending ? '正在读取模型' : '暂无可用模型'} /></SelectTrigger><SelectContent>{catalog.data?.models.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select><Button variant="secondary" onClick={() => setParameters(true)} disabled={locked || !model}><SlidersHorizontal /><span>{size ? size.replace('x', ' × ') : '尺寸'} · {qualityName[quality] || quality || '画质'}</span></Button><div className="image-canvas-composer-actions"><Button variant="outline" disabled={!canGenerate || estimating} onClick={() => { void estimatePrice() }}>{estimating ? <Loader2 className="animate-spin" /> : <RefreshCw />}预估费用</Button><Button disabled={!canGenerate || !hasQuote} onClick={() => setConfirm(true)}>{hasQuote ? `¥${Number(estimate!.billing.estimatedTotal).toFixed(2)} · 生成` : '生成图片'}<ArrowRight /></Button></div></div>
+        {(!catalog.data?.available && !catalog.isPending || estimateError) && <p className="image-canvas-composer-message" role={estimateError ? 'alert' : undefined}>{estimateError || catalog.data?.reason || '图片模型尚未开放，请联系管理员配置。'}</p>}
+      </>}
+    </div>
+    <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseFile} className="sr-only" aria-label="选择画布图片文件" />
+    <AssetPicker open={assetPicker} onOpenChange={setAssetPicker} onSelect={selectAsset} />
+    <Dialog open={parameters} onOpenChange={setParameters}><DialogContent><DialogHeader><DialogTitle>图片参数</DialogTitle></DialogHeader><div className="image-canvas-parameter-fields"><div><Label htmlFor="image-size">图片尺寸</Label><Select value={size} onValueChange={value => document.setDraft({ size: value })} disabled={locked}><SelectTrigger id="image-size"><SelectValue placeholder="选择尺寸" /></SelectTrigger><SelectContent>{model?.sizes.map(value => <SelectItem key={value} value={value}>{value.replace('x', ' × ')}</SelectItem>)}</SelectContent></Select></div><div><Label htmlFor="image-quality">画质</Label><Select value={quality} onValueChange={value => document.setDraft({ quality: value })} disabled={locked}><SelectTrigger id="image-quality"><SelectValue placeholder="选择画质" /></SelectTrigger><SelectContent>{model?.qualities.map(value => <SelectItem key={value} value={value}>{qualityName[value] || value}</SelectItem>)}</SelectContent></Select></div></div><DialogFooter><Button onClick={() => setParameters(false)}>完成</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={confirm} onOpenChange={value => { if (!submitting) setConfirm(value) }}><DialogContent><DialogHeader><DialogTitle>确认生成图片</DialogTitle><DialogDescription>本次生成1张图片，提交后预扣费用，确认失败后退款。</DialogDescription></DialogHeader><div className="image-canvas-confirm-summary"><p>{model?.name}</p><p>{size.replace('x', ' × ')} · {qualityName[quality] || quality}</p><p className="image-canvas-confirm-prompt">{draft.prompt}</p><strong>¥{hasQuote ? Number(estimate!.billing.estimatedTotal).toFixed(2) : '—'}</strong>{pendingError && <p role="alert">{pendingError}</p>}</div><DialogFooter><Button variant="outline" disabled={submitting} onClick={() => setConfirm(false)}>取消</Button><Button disabled={!canGenerate || !hasQuote || submitting} onClick={() => { void submit() }}>{submitting && <Loader2 className="animate-spin" />}确认生成</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={!!preview} onOpenChange={value => { if (!value) setPreview(null) }}><DialogContent className="image-canvas-preview"><DialogHeader><DialogTitle>{preview?.text || '图片预览'}</DialogTitle></DialogHeader>{previewPath ? <div className="image-canvas-preview-media"><AssetImage path={previewPath} name={preview?.text || '图片'} /></div> : <p role="status">图片尚未就绪</p>}<DialogFooter><Button variant="outline" disabled={!previewPath} onClick={() => { if (preview) void download(preview) }}><Download />下载图片</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={noteOpen} onOpenChange={setNoteOpen}><DialogContent><DialogHeader><DialogTitle>添加文本</DialogTitle></DialogHeader><Label htmlFor="canvas-note">文本内容</Label><Textarea id="canvas-note" value={note} maxLength={2000} onChange={event => setNote(event.target.value)} /><DialogFooter><Button variant="outline" onClick={() => setNoteOpen(false)}>取消</Button><Button disabled={!note.trim() || document.conflict} onClick={() => { addItem({ type: 'text', text: note.trim(), height: 180 }); setNoteOpen(false) }}>添加</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={!!saveAction} onOpenChange={value => { if (!savingAsset && !value) setSaveAction(null) }}><DialogContent><DialogHeader><DialogTitle>{saveAction?.action === 'reference' ? '保存图片并用作参考' : saveAction?.action === 'video' ? '保存图片并创作视频' : '保存图片到资产'}</DialogTitle><DialogDescription>保存到当前项目，图片将计入资产存储空间。</DialogDescription></DialogHeader>{assetError && <p className="image-canvas-error" role="alert">{assetError}</p>}<DialogFooter><Button variant="outline" disabled={savingAsset} onClick={() => setSaveAction(null)}>取消</Button><Button disabled={savingAsset} onClick={() => { void saveAsset() }}>{savingAsset && <Loader2 className="animate-spin" />}确认保存</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={!!localFile} onOpenChange={value => { if (!uploading && !value) setLocalFile(null) }}><DialogContent><DialogHeader><DialogTitle>上传图片到画布</DialogTitle><DialogDescription>图片将保存到当前项目素材，计入资产存储空间。</DialogDescription></DialogHeader><p className="image-canvas-file-name">{localFile?.name}</p>{assetError && <p className="image-canvas-error" role="alert">{assetError}</p>}<DialogFooter><Button variant="outline" disabled={uploading} onClick={() => setLocalFile(null)}>取消</Button><Button disabled={uploading || document.conflict} onClick={() => { void uploadFile() }}>{uploading && <Loader2 className="animate-spin" />}上传并添加</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={!!fromTask && restoreDismissed !== fromTask} onOpenChange={value => { if (!value) setRestoreDismissed(fromTask) }}><DialogContent><DialogHeader><DialogTitle>使用原图片参数</DialogTitle><DialogDescription>应用后会替换当前提示词、模型、尺寸和参考图，请重新预估。</DialogDescription></DialogHeader>{original.error ? <PageError error={original.error} retry={() => { void original.refetch() }} /> : <p>{original.data?.prompt || '正在读取任务…'}</p>}<DialogFooter><Button variant="outline" onClick={() => setRestoreDismissed(fromTask)}>保留当前参数</Button><Button disabled={locked || !original.data?.imageParams} onClick={() => { const task = original.data!; document.setDraft({ prompt: task.prompt || '', modelId: task.imageParams.modelId, size: task.imageParams.size, quality: task.imageParams.quality, sourceMeta: task.imageParams.sourceMeta }); if (!document.value.nodes.some(item => item.taskId === task.id)) addItem({ taskId: task.id, text: task.title }); setRestoreDismissed(fromTask) }}>应用原参数</Button></DialogFooter></DialogContent></Dialog>
+  </section>
+}

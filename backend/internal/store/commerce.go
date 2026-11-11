@@ -260,6 +260,7 @@ func (s *Store) UpdatePricingRulePrice(ctx context.Context, publicID string, pri
 }
 
 type AdminTaskRow struct {
+	Kind             string
 	ID               string
 	Title            string
 	Workflow         string
@@ -306,7 +307,7 @@ func (s *Store) ListAdminTasks(ctx context.Context, statusCNFilter, keyword stri
 	q := fmt.Sprintf(`
 SELECT t.public_id, t.title, t.workflow, t.workflow_public_id, t.status, t.progress, t.duration_sec, t.resolution,
        t.cost::float8, u.email, u.display_name, t.supplier_code, t.upstream_task_id, t.upstream_status, t.fail_reason,
-       t.created_at, t.updated_at
+       t.created_at, t.updated_at, t.task_kind
 FROM generation_tasks t
 JOIN users u ON u.id = t.user_id
 %s ORDER BY t.updated_at DESC, t.id DESC
@@ -323,7 +324,7 @@ LIMIT $%d OFFSET $%d`, where, argN, argN+1)
 		var st string
 		if err := rows.Scan(&r.ID, &r.Title, &r.Workflow, &r.WorkflowPublicID, &st, &r.Progress, &r.DurationSec, &r.Resolution,
 			&r.Cost, &r.UserEmail, &r.UserName, &r.SupplierCode, &r.UpstreamTaskID, &r.UpstreamStatus, &r.FailReason,
-			&r.CreatedAt, &r.UpdatedAt); err != nil {
+			&r.CreatedAt, &r.UpdatedAt, &r.Kind); err != nil {
 			return nil, 0, err
 		}
 		r.Status = statusCN(st)

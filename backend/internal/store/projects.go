@@ -654,11 +654,12 @@ func (s *Store) SaveTaskToProject(ctx context.Context, userID int64, taskID, pro
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, fmt.Sprintf("sub2video:save-task:%d:%s:%s", userID, taskID, projectID)); err != nil {
 		return nil, nil, err
 	}
-	var status, title, resultOSS string
+	var status, title, resultOSS, kind string
+	var imageResults []byte
 	var saved bool
 	err = tx.QueryRow(ctx, `
-SELECT status, title, COALESCE(result_oss_url,''), saved_to_project
-FROM generation_tasks WHERE public_id=$1 AND user_id=$2 FOR UPDATE`, taskID, userID).Scan(&status, &title, &resultOSS, &saved)
+SELECT status, title, COALESCE(result_oss_url,''), saved_to_project, task_kind, image_results
+FROM generation_tasks WHERE public_id=$1 AND user_id=$2 FOR UPDATE`, taskID, userID).Scan(&status, &title, &resultOSS, &saved, &kind, &imageResults)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}
@@ -713,6 +714,24 @@ FROM generation_tasks WHERE public_id=$1 AND user_id=$2 FOR UPDATE`, taskID, use
 		RemoteURL:  resultOSS,
 	}
 	path := []string{"视频", "正片镜头"}
+	if kind == "image" {
+		var results []ImageResult
+		if json.Unmarshal(imageResults, &results) != nil || len(results) != 1 {
+			return nil, nil, errors.New("图片交付信息不完整")
+		}
+		r := results[0]
+		suffix := ".png"
+		if r.MimeType == "image/jpeg" {
+			suffix = ".jpg"
+		}
+		if r.MimeType == "image/gif" {
+			suffix = ".gif"
+		}
+		item.Name = strings.TrimSuffix(name, ".mp4") + suffix
+		item.Type, item.MimeType, item.Meta = "image", r.MimeType, fmt.Sprintf("%d×%d", r.Width, r.Height)
+		item.SizeBytes, item.Size = r.SizeBytes, FormatBytesPublic(r.SizeBytes)
+		path = []string{"资产", "素材"}
+	}
 	var raw []byte
 	var trashedAt *time.Time
 	if err := tx.QueryRow(ctx, `SELECT folders_json, trashed_at FROM projects WHERE public_id=$1 AND user_id=$2 FOR UPDATE`, projectID, userID).Scan(&raw, &trashedAt); err != nil {

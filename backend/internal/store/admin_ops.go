@@ -372,7 +372,7 @@ func (s *Store) AdminCancelTask(ctx context.Context, taskPublicID string) (*Task
 	var cost float64
 	var providerInFlight bool
 	err = tx.QueryRow(ctx, `
-SELECT id, user_id, status, cost::float8, title, execution_mode='provider' AND (submit_started OR submit_uncertain OR upstream_task_id<>'') FROM generation_tasks WHERE public_id=$1 FOR UPDATE`,
+SELECT id, user_id, status, cost::float8, title, execution_mode IN ('provider','image_api') AND (submit_started OR submit_uncertain OR upstream_task_id<>'') FROM generation_tasks WHERE public_id=$1 FOR UPDATE`,
 		taskPublicID).Scan(&id, &userID, &status, &cost, &title, &providerInFlight)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, 0, errors.New("任务不存在")
@@ -476,6 +476,8 @@ func (s *Store) GetAdminTaskDetail(ctx context.Context, taskPublicID string) (ma
 		submitUncertain                                                                                       bool
 		claimedAt, claimExpiresAt, deadline, nextPollAt                                                       *time.Time
 		pollAttempts                                                                                          int
+		kind, projectID                                                                                       string
+		imageParams, imageResults                                                                             []byte
 	)
 	err := s.Pool.QueryRow(ctx, `
 SELECT t.title, t.workflow, t.status, t.progress, t.duration_sec, t.resolution,
@@ -484,7 +486,8 @@ SELECT t.title, t.workflow, t.status, t.progress, t.duration_sec, t.resolution,
        t.price_snapshot, t.route_snapshot, t.mode_public_id, t.model_public_id, t.quote_public_id, t.generate_audio,
        t.retail_snapshot, t.cost_snapshot, t.offering_snapshot, t.input_snapshot, t.execution_type, t.execution_snapshot, t.result_url, t.result_oss_url,
        u.email, u.display_name, t.created_at, t.updated_at,
-       t.provider_request_id, t.submit_uncertain, t.claimed_at, t.claim_expires_at, t.execution_deadline, t.poll_attempts, t.next_poll_at
+       t.provider_request_id, t.submit_uncertain, t.claimed_at, t.claim_expires_at, t.execution_deadline, t.poll_attempts, t.next_poll_at,
+       t.task_kind,t.image_params,t.image_results,COALESCE(t.project_public_id,'')
 FROM generation_tasks t JOIN users u ON u.id=t.user_id
 WHERE t.public_id=$1`, taskPublicID).Scan(
 		&title, &workflow, &status, &progress, &duration, &resolution,
@@ -494,6 +497,7 @@ WHERE t.public_id=$1`, taskPublicID).Scan(
 		&retailSnap, &costSnap, &offeringSnap, &inputSnap, &executionType, &executionSnap, &resultURL, &ossURL,
 		&userEmail, &userName, &created, &updated,
 		&providerRequestID, &submitUncertain, &claimedAt, &claimExpiresAt, &deadline, &pollAttempts, &nextPollAt,
+		&kind, &imageParams, &imageResults, &projectID,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -521,6 +525,7 @@ WHERE t.public_id=$1`, taskPublicID).Scan(
 		return nil, err
 	}
 	return map[string]any{
+		"kind": kind, "imageParams": jsonRawOrObj(imageParams), "results": jsonRawOrObj(imageResults), "projectId": projectID,
 		"id": taskPublicID, "title": title, "mode": workflow, "modeId": modeID,
 		"modelId": modelID, "quoteId": quoteID, "generateAudio": generateAudio,
 		"status": statusCN(status), "progress": progress, "durationSec": duration, "resolution": resolution,

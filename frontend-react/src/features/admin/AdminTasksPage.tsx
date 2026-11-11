@@ -78,8 +78,15 @@ function TaskDetail({ id, onModeChange, onBusyChange }: { id: string; onModeChan
         </div>
         <DetailField label="客户">{task.user || '未设置姓名'}</DetailField>
         <DetailField label="客户邮箱">{task.userEmail}</DetailField>
-        <DetailField label="时长">{task.durationSec} 秒</DetailField>
-        <DetailField label="分辨率">{task.resolution || '—'}</DetailField>
+        {task.kind === 'image' ? <>
+          <DetailField label="图片模型">{task.imageParams?.modelCode || '—'}</DetailField>
+          <DetailField label="图片尺寸">{task.imageParams?.size || '—'}</DetailField>
+          <DetailField label="图片质量">{task.imageParams?.quality || '—'}</DetailField>
+          <DetailField label="数量">{task.imageParams?.count ?? 1} 张</DetailField>
+        </> : <>
+          <DetailField label="时长">{task.durationSec} 秒</DetailField>
+          <DetailField label="分辨率">{task.resolution || '—'}</DetailField>
+        </>}
         <DetailField label="费用">{formatMoney(task.cost)}</DetailField>
         <DetailField label="生成进度">{task.progress}%</DetailField>
         <DetailField label="供应商">
