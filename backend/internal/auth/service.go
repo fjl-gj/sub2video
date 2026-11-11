@@ -206,14 +206,9 @@ func (s *Service) Login(ctx context.Context, email, password string) (*TokenPair
 
 func (s *Service) Refresh(ctx context.Context, refreshToken string) (*TokenPair, error) {
 	hash := hashToken(refreshToken)
-	userID, err := s.store.FindValidRefreshToken(ctx, hash)
+	user, err := s.store.ConsumeRefreshToken(ctx, hash)
 	if err != nil {
 		return nil, ErrRefreshInvalid
-	}
-	_ = s.store.RevokeRefreshToken(ctx, hash)
-	user, err := s.store.GetUserByID(ctx, userID)
-	if err != nil {
-		return nil, err
 	}
 	if !user.IsActive() {
 		return nil, ErrUserInactive
@@ -275,7 +270,10 @@ func (s *Service) issuePair(ctx context.Context, user *store.User) (*TokenPair, 
 		return nil, err
 	}
 	refreshExp := now.Add(s.cfg.RefreshTokenTTL)
-	if err := s.store.SaveRefreshToken(ctx, user.ID, hashToken(refreshRaw), refreshExp); err != nil {
+	if err := s.store.SaveRefreshTokenForVersion(ctx, user.ID, user.TokenVersion, hashToken(refreshRaw), refreshExp); err != nil {
+		if errors.Is(err, store.ErrAuthStateChanged) {
+			return nil, ErrInvalidCredentials
+		}
 		return nil, err
 	}
 

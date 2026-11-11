@@ -21,19 +21,19 @@ to hide drift.
 
 ## Frontend Stack
 
-- Vue 3 + TypeScript + Vite
-- Vue Router 4 + Pinia
-- Tailwind CSS 3.4 as the styling implementation layer
-- Reka UI for headless interaction primitives
-- `tailwind-variants` for component variants
-- `clsx` + `tailwind-merge` through `shared/lib/cn.ts`
-- Lucide Vue icons
-- Mock data only until backend integration is explicitly requested
+- Active application: `frontend-react/`, based on `satnaing/shadcn-admin`.
+- React + TypeScript + Vite, TanStack Router and TanStack Query.
+- Tailwind CSS 4, Radix/shadcn primitives, class-variance-authority.
+- `clsx` + `tailwind-merge` through `src/lib/utils.ts`, Lucide React icons.
+- Real business APIs use the existing Go/Gin backend. Mock data belongs only in tests.
+- User navigation: 创作、任务、资产、钱包. Admin: 供应商、客户、任务.
+- `frontend/` retains the old Vue source and existing collaborator changes.
 
 ## Layer Ownership
 
-- `shared/styles` and `tailwind.config.ts`: design tokens only.
-- `shared/ui`: reusable visual components and their variants.
+- `frontend-react/src/styles/theme.css`: design tokens only.
+- `frontend-react/src/components/ui`: reusable visual components and variants.
+- `frontend-react/src/components/layout`: shared application shell.
 - `entities` and `features`: domain behavior and business components.
 - `widgets` and `pages`: composition and layout only.
 - Pages may use layout utilities such as `grid`, `flex`, `gap`, and `max-w`.
@@ -46,7 +46,7 @@ to hide drift.
 - Never use arbitrary visual values such as `bg-[#123456]` or `px-[13px]` in
   pages, features, widgets, or entities.
 - Never use `!important` for application UI.
-- Use `cn()` for class merging and `tailwind-variants` for stateful variants.
+- Use `cn()` for class merging and class-variance-authority for stateful variants.
 - Keep `@apply` limited to global reset and cross-component utilities such as
   focus rings. Do not use it for business components.
 

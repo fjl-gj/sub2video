@@ -363,11 +363,11 @@ func (h *AdminHandler) GetSettings(c *gin.Context) {
 		"notifyTask":             m["notify_task"] != "false",
 		"auditEnabled":           m["audit_enabled"] != "false",
 		"storageProvider":        provider,
-		"cosSecretId":            m["cos_secret_id"], "cosBucket": m["cos_bucket"], "cosRegion": m["cos_region"],
-		"cosUseIntranet":           m["cos_use_intranet"] == "true",
-		"cosSecretKeyConfigured":   cosKey != "",
-		"minioEndpoint":            m["minio_endpoint"],
-		"minioAccessKey":           m["minio_access_key"],
+		"cosSecretId":            "", "cosSecretIdConfigured": m["cos_secret_id"] != "", "cosBucket": m["cos_bucket"], "cosRegion": m["cos_region"],
+		"cosUseIntranet":         m["cos_use_intranet"] == "true",
+		"cosSecretKeyConfigured": cosKey != "",
+		"minioEndpoint":          m["minio_endpoint"],
+		"minioAccessKey":         "", "minioAccessKeyConfigured": m["minio_access_key"] != "",
 		"minioBucket":              m["minio_bucket"],
 		"minioUseSsl":              m["minio_use_ssl"] == "true",
 		"minioPublicBase":          m["minio_public_base"],
@@ -414,13 +414,17 @@ func (h *AdminHandler) UpdateSettings(c *gin.Context) {
 	mapStr("resultRetentionDays", "result_retention_days")
 	mapStr("notifyTask", "notify_task")
 	mapStr("auditEnabled", "audit_enabled")
-	mapStr("cosSecretId", "cos_secret_id")
+	if value, ok := req["cosSecretId"].(string); ok && strings.TrimSpace(value) != "" {
+		kv["cos_secret_id"] = strings.TrimSpace(value)
+	}
 	mapStr("cosBucket", "cos_bucket")
 	mapStr("cosRegion", "cos_region")
 	mapStr("cosUseIntranet", "cos_use_intranet")
 	mapStr("storageProvider", "storage_provider")
 	mapStr("minioEndpoint", "minio_endpoint")
-	mapStr("minioAccessKey", "minio_access_key")
+	if value, ok := req["minioAccessKey"].(string); ok && strings.TrimSpace(value) != "" {
+		kv["minio_access_key"] = strings.TrimSpace(value)
+	}
 	mapStr("minioBucket", "minio_bucket")
 	mapStr("minioUseSsl", "minio_use_ssl")
 	mapStr("minioPublicBase", "minio_public_base")

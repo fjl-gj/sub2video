@@ -2,6 +2,220 @@
 
 This is the source of truth for Sub2Video visual decisions. Read it before changing UI.
 
+## Active baseline: light minimal creator tool (2026-11-10)
+
+The user requested a global redesign using
+[satnaing/shadcn-admin](https://github.com/satnaing/shadcn-admin). The active
+frontend is `frontend-react/`, using its actual React/Radix/shadcn components and
+theme at commit `e16c87f213a5ba5e45964e9b67c792105ec74d26`. The MIT license and
+provenance are retained. Previous sections below describe the historical Vue
+baseline and do not override this revision.
+
+- The user rejected the first generic dashboard redesign and selected **浅色极简创作工具**.
+  Use a near-white canvas, white content surfaces, graphite text/actions, subtle
+  borders and restrained shadows. The component refinement below adds a faint
+  lilac secondary tone and original illustration colors. Real media supplies the visual focus; no demo
+  charts, decorative metrics or invented customer media. Dark mode remains optional.
+- Desktop: 240px sidebar, 64px collapsed rail with centered 40px controls,
+  44px expanded navigation rows and a 56px header. Persist desktop collapse in
+  localStorage. The header has left breadcrumbs and a right account menu; do
+  not add a nonfunctional notification control. Workspace uses one 100dvh
+  shell and one internal content scroll owner; the header never joins document
+  scrolling. Main content has a shared 1440px maximum axis, centered on wider
+  screens, with 24px desktop and 16px phone side padding. Use a 12-column grid
+  with 24px gutters when columns are needed. Tables scroll inside their own horizontal region.
+  Phones retain the accessible sidebar sheet. Natural long content remains
+  reachable; do not hide overflow to disguise a layout error.
+  Shared native scroll regions use `scroll-surface`: a transparent track, an
+  idle transparent thumb, and a thin thumb on hover or keyboard focus. Touch
+  and forced-color environments retain native discoverability. Keep a stable
+  workspace gutter so this visual change never shifts content. Overflow stays
+  with its owner; do not add nested vertical regions to ordinary cards.
+  Template rails retain arrows, keyboard navigation and touch scrolling without
+  a permanent native horizontal track. Desktop templates show three full cards
+  within the left column; the section heading uses one row when space allows.
+- The user clarified that “人物” meant **任务**. Client navigation has only
+  创作、任务、资产、钱包. Admin navigation has only 供应商、客户、任务.
+- Typography uses the reference's checked default **Geist**, self-hosted from
+  the official distribution, with system sans-serif fallback for Chinese. No
+  runtime font CDN. Font provenance and OFL are in public/fonts/geist-v1/.
+  Previous Noto Sans SC and Source Han assets remain historical, without active
+  declarations. Only six sizes are allowed: 12/14/16/20/24/30px. Body is 14px
+  with 1.5 line height; tables are 14px with tabular-nums. Page titles are 20px,
+  card titles 16px. Use weights 400 body, 500 emphasis, 600 titles; no 700.
+  Inputs on phones stay 16px. Chinese headings use normal letter spacing.
+- Spacing uses a 4px base: 4/8/12/16/24/32/48px. Cards use 16–24px interior
+  padding. Single-column forms have a 640px maximum; two-column forms keep
+  labels left aligned with paired controls aligned. Existing metric-card grids
+  use 4/2/1 columns on desktop/tablet/phone; never invent metrics to fill a grid.
+- Shared default buttons, inputs, selects and icon buttons are 40px on desktop,
+  at least 44px below768px. Compact32 is for table/pagination/category actions;
+  mobile controls still provide44px targets. Named lg and icon-lg are44px for
+  paired creation CTAs, media playback and template navigation. Controls in one
+  row share height and center alignment; use shared sizes, never per-page hacks.
+  Labels use14/20. Dialogs stay within the visible viewport and allow contents
+  to scroll; media/preference dialogs retain fixed headers and scrollable bodies.
+  Light/dark use the same neutral graphite family, complete sidebar tokens and
+  color-scheme so browser audio/scrollbars follow the selected theme.
+- Use one H1 and relevant actions. Add a description only when it explains a
+  choice or consequence; omit slogans and statements that repeat the controls. Creation uses one prompt
+  centered composer inspired by the observed Xiaoyunque workspace: compact
+  upload/reference tools and mode tabs, a model/output-preferences popover,
+  and an explicit price/submit footer, three actual catalog modes, real parameters,
+  explicit estimation and final confirmation. Upload only after confirmation.
+  The composer spans the content axis with a larger writing area. Below it,
+  desktop prompt templates and real recent tasks sit side by side on a 7/5
+  split of the 12-column grid; narrow screens stack them. Template category,
+  navigation and card interactions must not move their boxes or scroll the
+  surrounding workspace; return focus without scrolling when a preview closes.
+- Route code remains split and preloadable. A pending page keeps the shared
+  navigation/header mounted and confines its loading state to the content area.
+  Same-portal internal links use client routing. Cross-portal document navigation
+  remains intentional to preserve independent authentication contexts.
+- Tasks use media grids; task detail gives the real player priority and a compact
+  parameter sidebar. Assets preserve the project/directory model, with custom
+  directory operations and project-wide search. Empty states are quiet and truthful.
+  Status, page and search transitions retain the last task results until the
+  replacement arrives. Keep count slots and filter borders mounted at the same
+  size; unknown counts use an em dash, never invented zeroes. Mark the results
+  busy and make retained, mismatched results inert. Errors remain explicit and
+  retryable. Task status and template categories share the stable `filter`
+  button variant; selection changes color without changing box dimensions.
+- Administration keeps three navigation entries. Supplier details and platform
+  configuration stay in context; customer and task actions replace content inside
+  one dialog, without stacking dialogs and dark backdrops.
+  All three record tables share the compact density (32px header, 8px cell
+  padding), 16px page section gaps and pagination without duplicated top padding.
+  Pagination uses the shared 32px `icon-sm` size (44px touch target on phones).
+  Wide tables scroll horizontally inside a focusable, named table region.
+  Dialog grids use an explicit `minmax(0, 1fr)` column so wide labels or tabs
+  cannot expand an implicit track into the dialog's padding on small screens.
+- Client login is `/auth/login`; management login is `/admin/login` and visibly
+  says 管理端登录. Management deep links retain their destination through login.
+  Client and management are separate entrances with no workspace-switch links.
+  Each portal keeps its own browser session, logout and refresh coordination;
+  signing into one must never sign into the other. Legacy shared browser tokens
+  are not imported; both portals require a fresh login after this upgrade.
+  Login and registration destinations stay inside their own portal. Legal,
+  logo and missing-page links return to the same portal. Management does not
+  expose the client's email-recovery entry. Cross-portal
+  document navigation starts that portal's own auth context, never reusing the
+  previous portal's provider or query cache.
+  An ordinary account signed into management sees an explicit permission page
+  and can sign in with a management account; never silently redirect it into
+  creation. Backend accounts/passwords remain shared, with server-side admin
+  checks intact; browser separation does not introduce a new account database.
+- Login, registration and recovery use the existing brand film as a full-viewport
+  desktop background and a solid foreground form card on the right. The lower-left
+  still strip and visible playback controls are removed. No half-screen outer shell or
+  decorative captions. Cover cropping must leave the subject readable; the logo
+  stays outside the form card. Long registration content can scroll
+  naturally. No invented customer work or fake playback controls on stills.
+  Provenance stays in `public/brand/auth/ATTRIBUTION.md`.
+  Screens below 1024px show only the form and do not mount the media. Reduced
+  motion/data-saving show only the poster; hidden
+  pages pause, media failures retain the poster and never block authentication.
+- Historic task configuration requires explicit draft replacement, then a new
+  estimate and final confirmation. Asset selection reuses owned asset IDs.
+- Original editorial prompt templates may show clearly labelled composition
+  diagrams. Applying a template requires confirmation and supplies no fabricated
+  customer work or generated media. Reference templates still require owned images.
+- Reference audit on 2026-11-11: observed Xiaoyunque's actual `/home` composer,
+  preferences popover and `/asset` project/resource organization. Adopt the
+  creator-focused hierarchy with existing shadcn components and current product
+  capabilities; do not imply that its models or agents are available here.
+- Public registration/recovery follow loaded runtime settings. Disabled email
+  recovery must state that clearly. Never claim SMTP delivery from UI Mock tests.
+- Tokens: `src/styles/theme.css`; primitives: `src/components/ui`; shared shell:
+  `src/components`; domain behavior: `src/features`. Business recipes do not use
+  `@apply`. Existing ownership, truthful states and accessibility rules still apply.
+- Keep rotating-token/session fences. Persist exact pending creation requests
+  and reserve them atomically across tabs. Lost/malformed responses never allow
+  generating a new request ID for an unresolved request.
+- HTTP origins such as 107 require atomic IndexedDB coordination when Web Locks
+  is unavailable; single-tab refresh coordination alone is insufficient.
+- Active task routes: `/app/tasks` and `/app/tasks/:id`. Redirect old works and
+  overview links. Keep project/asset deep links. Removed menus do not delete data.
+- Intentional snapshots live in `frontend-react/tests/snapshots/`, reviewed at
+  1440px and390px. Mock contracts, real database validation, deployment and real
+  supplier generation remain separate status facts.
+  Chromium checks must remove the default headless `--hide-scrollbars` flag.
+  Check real overflow, wheel/keyboard reachability, hover/focus chrome and
+  screenshots together; screenshots with hidden native bars cannot establish
+  the scrolling contract.
+
+
+### Copy and hierarchy refinement (2026-11-11)
+
+- Follow the user feedback: remove decorative microcopy, repeated subtitles and
+  duplicate shortcuts. Keep field labels, real status, constraints, errors,
+  replacement consent and financial consequences at the relevant action.
+- Creation: one short centered desktop title (left aligned on phones), a dominant white composer, a quiet
+  contrasting action bar, then compact prompt templates and recent media.
+  Template cards show illustration and title; details stay in their dialog.
+  Cards form a horizontally scrollable strip within the template column, with
+  a partial next card indicating more content. The section stays beside recent tasks on desktop.
+- Page titles, including creation, use 20px/600; creation section
+  titles 16px/600, primary reading 14px. Separate sections by 32-48px and
+  keep controls closer within each group. Do not fill empty space with small text.
+- Sidebar shows the brand without a tagline. Account email belongs in the
+  account menu. Headers show one location label. Preserve keyboard labels,
+  visible focus and 44px mobile targets when removing visible text.
+- Wallet gives the balance visual priority, uses a quieter redemption region,
+  and displays transactions without a second enclosing card.
+  Keep the overview compact: amount and creation action share a row when space
+  allows, with natural wrapping for larger balances. Use readable compact ledger
+  rows so five ordinary records and pagination fit a 1280x720 desktop. Longer
+  lists and narrow phones scroll in the existing workspace content area; do not
+  add a second ledger scrollbar or hide overflow to force content into view.
+
+### Component refinement after reference comparison (2026-11-11)
+
+- Revisited the actual Xiaoyunque `/home` composer, preferences and `/asset`
+  resource cards. Adapt its grouped capsule controls, integrated composer and
+  framed media cards to the existing light shadcn workspace. Keep the short
+  titles and current text; add no explanatory subtitles or promotional copy.
+- Shared buttons use capsule corners; default icon controls are 40px on desktop
+  and 44px on phones; template navigation uses the named 44px size. Secondary controls have a faint lilac surface. Inputs and
+  selects use 16px corners; popovers/dialogs use 16px corners and shared elevation.
+- Creation has a content-width composer on desktop, an integrated white
+  action row, grouped mode controls and a separate preferences capsule. Mobile
+  retains a left-aligned heading and the fixed-heading, scrolling-body popover.
+- Template cards have white inset frames, original scene color tones, larger
+  covers and quiet shadows. The rail has 44px scroll controls, keyboard reachability,
+  boundary disabled states and enough padding for visible focus rings. Filtering
+  resets the rail. Reduced-motion preferences use immediate scrolling.
+- Task/recent/asset cards use inset media and clear cover/caption boundaries;
+  directory icons have a light tonal base. Wallet uses separate graphite balance
+  and white redemption cards. Selected navigation uses a graphite capsule.
+- Colors and elevation live in `src/styles/theme.css`; original illustration
+  tones use `--studio-lilac`, `--studio-rose`, `--studio-sky`, `--studio-mint` and
+  the existing `--studio-highlight`. Components consume `--shadow-surface`,
+  `--shadow-float` and `--shadow-control`; pages do not define new visual recipes.
+
+### Compact image attachments (2026-11-11)
+
+- First/last frames use two small paper-style thumbnails; multi-image reference
+  uses a stack of at most three visible thumbnails and a count. Both sit inline
+  with the + and @ toolbar buttons in a 44px control row, including on phones.
+  Do not add a separate attachment row or restore the expanded upload grid.
+  Mode and preference controls may wrap independently on narrow screens.
+- Clicking a thumbnail opens one large-image preview dialog with thumbnail
+  navigation, replacement, owned-asset selection and removal. Images use contain
+  in the large preview. Escape returns focus to the compact trigger. Arrow
+  navigation keeps focus inside the dialog when an end button becomes disabled.
+- Close the preview before handing off to the owned-asset picker. Do not stack
+  active dialogs. Closing the picker restores the compact or global reference
+  trigger, including cancellation. Keep first/last slot identity and multi-image source order;
+  missing slots do not become different references after filtering the display.
+- Preview and navigation only change local display state. File selection remains
+  local until explicit generation confirmation; reuse authenticated Blob previews
+  for existing asset/upload sources. Editing in a portal obeys the same draft
+  lock as the composer; opening or closing a preview never estimates or submits.
+- Existing JPEG/PNG/WebP and 12MB checks remain. Successful replacement clears
+  an obsolete field error, while a failed replacement retains the current image.
+
+
 ## Design revision for review (2026-10-08)
 
 [UI design specification proposal](./ui-design-spec-2026-10-08.md) records the user's homepage/login feedback, verified typography issues, proposed type/control scales, layout diagrams and acceptance criteria. The homepage/authentication background and entrance-specific scales below have been implemented locally; broader product typography proposals remain for review. The user has explicitly clarified the full-background direction below; it supersedes the previous inset-media composition, with implementation and release evidence recorded separately. Adopt remaining confirmed details here alongside implementation and reviewed snapshots; do not maintain a competing design system.

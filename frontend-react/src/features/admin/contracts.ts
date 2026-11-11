@@ -1,0 +1,73 @@
+export type AdminPage<T> = {
+  items: T[] | null
+  total: number
+  page: number
+  pageSize: number
+}
+
+export type AdminSupplier = {
+  id: string
+  code: string
+  name: string
+  baseUrl: string
+  enabled: boolean
+  hasToken: boolean
+  status?: string
+  updatedAt?: string
+}
+
+export type AdminCustomer = {
+  id: string
+  email: string
+  displayName: string
+  role: string
+  status: string
+  balance: number
+  taskCount: number
+  createdAt: string
+}
+
+export type AdminTask = {
+  id: string
+  title: string
+  mode: string
+  status: string
+  progress: number
+  resolution: string
+  durationSec: number
+  cost: number
+  user: string
+  userEmail: string
+  provider: string
+  upstreamTaskId: string
+  upstreamStatus: string
+  failReason: string
+  time: string
+}
+
+export type AdminTaskDetail = AdminTask & {
+  providerRequestId?: string
+  submitUncertain?: boolean
+  supplierCode: string
+  pricePerSec: number
+  costPerSec: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type AdminCarrier = { id: string; code: string; name: string; description?: string; enabled: boolean }
+export type AdminModel = { id: string; carrierId: string; code: string; name: string; description?: string; enabled: boolean }
+export type AdminMode = { id: string; code: string; name: string; description: string; status: 'published' | 'disabled'; sortOrder: number }
+export type AdminPolicy = { modelId: string; modelName: string; workflowId: string; workflowName: string; enabled: boolean; recommendationRank: number; displayBadge: string; defaultDuration: number; defaultResolution: string }
+export type AdminOffering = {
+  id: string; executionId?: string; supplierId: string; supplierName: string; modelId: string; modelName: string; carrierName: string; modeId: string; modeName: string; name: string
+  executionType: 'workflow' | 'api'; apiModelCode: string; apiVersion: string; workflowCode: string; upstreamWorkflowId: string; adapterCode: string
+  enabled: boolean; healthStatus: string; quotaStatus?: string; priority: number; minDurationSec: number; maxDurationSec: number; resolutions: string[]; aspectRatios: string[]; minImages: number; maxImages: number; supportsGeneratedAudio: boolean
+}
+export type AdminCost = { id: string; offeringId?: string; executionId?: string; resolution: string; generateAudio: boolean; peakPerSecond: number; offpeakPerSecond: number; currency: string; version?: string; status: string }
+export type AdminPrice = { id: string; modeId: string; modeName: string; resolution: string; generateAudio: boolean; name: string; pricePerSecond: number; version?: string; status: string }
+export type StorageSettings = {
+  storageProvider: string; cosSecretId: string; cosSecretIdConfigured?: boolean; cosBucket: string; cosRegion: string; cosUseIntranet: boolean; cosSecretKeyConfigured: boolean
+  minioEndpoint: string; minioAccessKey: string; minioAccessKeyConfigured?: boolean; minioBucket: string; minioUseSsl: boolean; minioPublicBase: string; minioSecretKeyConfigured: boolean
+  inputRetentionDays: string; resultRetentionDays: string; storageQuotaGb: string
+}

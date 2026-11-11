@@ -1,0 +1,38 @@
+export type TaskItem = {
+  id: string;
+  title: string;
+  mode: string;
+  status: string;
+  progress: number;
+  duration: string;
+  resolution: string;
+  cost: number;
+  time: string;
+  thumbUrl?: string;
+  savedToProject?: boolean;
+  canCancel?: boolean;
+  reviewRequired?: boolean;
+};
+
+export type TaskList = {
+  items: TaskItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+  counts: Record<string, number>;
+};
+
+export type TaskDetail = TaskItem & {
+  prompt?: string;
+  aspectRatio: string;
+  generateAudio: boolean;
+  refundAmount: number;
+  refundedAt?: string | null;
+  failureReason: string;
+  executionWaiting: boolean;
+  deliveryStatus: "ready" | "pending_storage" | "not_ready";
+  downloadUrl: string;
+  createdAt: string;
+  updatedAt: string;
+  savedDestination?: { projectId: string; folderPath: string[] };
+};

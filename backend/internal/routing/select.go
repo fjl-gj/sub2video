@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/sbu2video/backend/internal/store"
@@ -80,7 +81,7 @@ func containsFold(list []string, want string) bool {
 }
 
 // MapResolutionToUpstream converts UI resolution + aspect to AutoDL string.
-// AutoDL H3 workflows currently expect 736p / 480p style values.
+// Retained for workflows whose current contract has not been verified.
 func MapResolutionToUpstream(resolution, aspect string) string {
 	base := "736p"
 	switch resolution {
@@ -98,5 +99,43 @@ func MapResolutionToUpstream(resolution, aspect string) string {
 		return base + "(1:1)"
 	default:
 		return base + "竖"
+	}
+}
+
+// MapWorkflowResolutionToUpstream uses the verified workflow enums while
+// preserving the legacy mapping for other workflows.
+func MapWorkflowResolutionToUpstream(workflow, resolution, aspect string) (string, error) {
+	u30 := workflow == "minimax_h3_zm_u30"
+	switch workflow {
+	case "minimax_h3_lightx2v_no_pic", "minimax_h3_lightx2v", "minimax_h3_zm_u08", "minimax_h3_zm_u24", "minimax_h3_zm_u30":
+	default:
+		return MapResolutionToUpstream(resolution, aspect), nil
+	}
+	var base string
+	switch resolution {
+	case "480P":
+		base = "480p"
+	case "768P":
+		base = "768p"
+	case "960P":
+		if !u30 {
+			return "", fmt.Errorf("工作流 %s 不支持分辨率 %q", workflow, resolution)
+		}
+		base = "960p"
+	default:
+		return "", fmt.Errorf("工作流 %s 不支持分辨率 %q", workflow, resolution)
+	}
+	switch aspect {
+	case "16:9":
+		return base + "横", nil
+	case "9:16":
+		return base + "竖", nil
+	case "1:1":
+		if !u30 {
+			return base + "(1:1)", nil
+		}
+		fallthrough
+	default:
+		return "", fmt.Errorf("工作流 %s 不支持画幅 %q", workflow, aspect)
 	}
 }

@@ -102,3 +102,23 @@ func TestCORSOriginsParsesAllowList(t *testing.T) {
 		t.Fatalf("unexpected origins: %#v", got)
 	}
 }
+
+func TestWorkerConcurrencyConfiguration(t *testing.T) {
+	for _, raw := range []string{"", "1", "8", "0", "-1", "9", "many"} {
+		t.Run("value="+raw, func(t *testing.T) {
+			t.Setenv("SUB2VIDEO_ENV", EnvDevelopment)
+			t.Setenv("SUB2VIDEO_WORKER_CONCURRENCY", raw)
+			cfg := Load()
+			valid := raw == "" || raw == "1" || raw == "8"
+			if err := Validate(cfg); (err == nil) != valid {
+				t.Fatalf("concurrency %q: validation=%v", raw, err)
+			}
+			if raw == "" && cfg.WorkerConcurrency() != 4 {
+				t.Fatalf("default concurrency changed: %d", cfg.WorkerConcurrency())
+			}
+			if raw == "1" && cfg.WorkerConcurrency() != 1 {
+				t.Fatal("serial fallback was not applied")
+			}
+		})
+	}
+}

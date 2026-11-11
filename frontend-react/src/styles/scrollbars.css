@@ -1,0 +1,38 @@
+/* Scroll chrome is shared; overflow and sizing stay with each component. */
+html,
+.scroll-surface {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+:is(html, .scroll-surface):is(:hover, :focus-within) {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+:is(html, .scroll-surface)::-webkit-scrollbar {
+  width: .5rem;
+  height: .5rem;
+}
+
+:is(html, .scroll-surface)::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:is(html, .scroll-surface)::-webkit-scrollbar-thumb {
+  border-radius: 1rem;
+  background: transparent;
+}
+
+:is(html, .scroll-surface):is(:hover, :focus-within)::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+}
+
+@media (hover: none) {
+  html, .scroll-surface { scrollbar-color: var(--scrollbar-thumb) transparent; }
+  :is(html, .scroll-surface)::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); }
+}
+
+@media (forced-colors: active) {
+  :is(html, .scroll-surface),
+  :is(html, .scroll-surface):is(:hover, :focus-within) { scrollbar-color: auto; }
+}

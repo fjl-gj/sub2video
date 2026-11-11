@@ -97,6 +97,7 @@ SELECT id, public_id, user_id, status, progress, duration_sec, resolution, COALE
        provider_request_id, created_at
 FROM generation_tasks
 WHERE execution_mode='provider'
+  AND (claim_expires_at IS NULL OR claim_expires_at < NOW())
   AND (
     (status='queued' AND NOT submit_uncertain AND (next_poll_at IS NULL OR next_poll_at <= NOW()))
     OR (status='running' AND upstream_task_id<>'' AND NOT submit_uncertain

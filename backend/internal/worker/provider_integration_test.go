@@ -19,9 +19,8 @@ import (
 	"github.com/sbu2video/backend/internal/store"
 )
 
-// Uses real PostgreSQL transactions and an explicitly fake HTTP provider to
-// inject acceptance/persistence failures. This is not supplier UAT evidence.
-func TestWorkerSubmissionUncertaintyIntegration(t *testing.T) {
+func openWorkerIntegrationStore(t *testing.T) (context.Context, *store.Store) {
+	t.Helper()
 	if os.Getenv("SUB2VIDEO_RUN_INTEGRATION") != "1" {
 		t.Skip("set SUB2VIDEO_RUN_INTEGRATION=1 and SUB2VIDEO_TEST_DATABASE_URL")
 	}
@@ -34,35 +33,46 @@ func TestWorkerSubmissionUncertaintyIntegration(t *testing.T) {
 		t.Fatal("test database name must contain test")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
-	defer cancel()
+	t.Cleanup(cancel)
 	admin, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
+	t.Cleanup(admin.Close)
 	if err := admin.Ping(ctx); err != nil {
-		t.Skipf("PostgreSQL unavailable: %v", err)
+		t.Fatalf("PostgreSQL unavailable: %v", err)
 	}
 	schemaName := "worker_" + strings.ReplaceAll(store.NewPublicID(), "-", "")
 	schema := pgx.Identifier{schemaName}.Sanitize()
 	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
+	t.Cleanup(func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 10*time.Second)
 		defer stop()
-		_, _ = admin.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE")
-	}()
+		if _, err := admin.Exec(cleanup, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
+			t.Errorf("remove isolated schema: %v", err)
+		}
+	})
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cfg.ConnConfig.RuntimeParams["search_path"] = schemaName
+	cfg.MaxConns = 10
+	cfg.MinConns = 1
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
+	var databaseName, currentSchema string
+	if err := pool.QueryRow(ctx, "SELECT current_database(),current_schema()").Scan(&databaseName, &currentSchema); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.ToLower(databaseName), "test") || currentSchema != schemaName {
+		t.Fatalf("unexpected test isolation: database=%s schema=%s", databaseName, currentSchema)
+	}
 	if err := db.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
@@ -73,6 +83,14 @@ func TestWorkerSubmissionUncertaintyIntegration(t *testing.T) {
 	if err := st.SeedCreationCatalog(ctx); err != nil {
 		t.Fatal(err)
 	}
+	return ctx, st
+}
+
+// Uses real PostgreSQL transactions and an explicitly fake HTTP provider to
+// inject acceptance/persistence failures. This is not supplier UAT evidence.
+func TestWorkerSubmissionUncertaintyIntegration(t *testing.T) {
+	ctx, st := openWorkerIntegrationStore(t)
+	pool := st.Pool
 	var submitCount atomic.Int32
 	var queryCount atomic.Int32
 	var responseStatus atomic.Int32
@@ -161,6 +179,32 @@ CREATE TRIGGER reject_provider_id BEFORE UPDATE ON generation_tasks FOR EACH ROW
 		}
 		return out
 	}
+	t.Run("active poll lease does not consume the candidate limit", func(t *testing.T) {
+		leased := newTask(t, "leased-candidate")
+		ready := newTask(t, "ready-candidate")
+		defer func() {
+			_, _ = pool.Exec(ctx, `UPDATE generation_tasks SET next_poll_at=NOW()+INTERVAL '1 day' WHERE public_id IN ($1,$2)`, leased.Task.ID, ready.Task.ID)
+		}()
+		var taskID int64
+		if err := pool.QueryRow(ctx, `UPDATE generation_tasks SET status='running',upstream_task_id='leased-provider-id',upstream_status='RUNNING',next_poll_at=NULL WHERE public_id=$1 RETURNING id`, leased.Task.ID).Scan(&taskID); err != nil {
+			t.Fatal(err)
+		}
+		claimed, _, err := st.ClaimTaskForPollWithToken(ctx, taskID)
+		if err != nil || !claimed {
+			t.Fatalf("claim leased task: claimed=%v err=%v", claimed, err)
+		}
+		pending, err := st.ListPendingProviderTasks(ctx, 1)
+		if err != nil || len(pending) != 1 || pending[0].PublicID != ready.Task.ID {
+			t.Fatalf("leased task occupied the candidate limit: tasks=%+v err=%v", pending, err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE generation_tasks SET claim_expires_at=NOW()-INTERVAL '1 second' WHERE id=$1`, taskID); err != nil {
+			t.Fatal(err)
+		}
+		pending, err = st.ListPendingProviderTasks(ctx, 1)
+		if err != nil || len(pending) != 1 || pending[0].PublicID != leased.Task.ID {
+			t.Fatalf("expired lease was not recoverable: tasks=%+v err=%v", pending, err)
+		}
+	})
 	assertRefund := func(t *testing.T, task *store.DirectTaskResult) {
 		t.Helper()
 		var status, orderStatus string

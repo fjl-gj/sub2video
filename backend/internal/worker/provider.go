@@ -2,11 +2,19 @@ package worker
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
+	"math"
+	"mime"
+	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sbu2video/backend/internal/config"
@@ -32,102 +40,121 @@ type submitUncertainError struct {
 func (e submitUncertainError) Error() string { return e.err.Error() }
 func (e submitUncertainError) Unwrap() error { return e.err }
 
-func Start(ctx context.Context, st *store.Store, cfg config.Config, interval time.Duration) {
+func Start(ctx context.Context, st *store.Store, cfg config.Config, interval time.Duration) <-chan struct{} {
 	r := &Runner{Store: st, Cfg: cfg}
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := r.Tick(ctx); err != nil {
-					log.Printf("provider worker: %v", err)
-				}
-			}
-		}
+		runProviderQueue(ctx, ticker.C, cfg.WorkerConcurrency(), r.pendingTasks, r.processTask)
 	}()
+	return done
+}
+
+func (r *Runner) pendingTasks(ctx context.Context) ([]store.ProviderTask, error) {
+	if err := r.Store.RecoverExpiredProviderSubmissions(ctx); err != nil {
+		return nil, err
+	}
+	if err := r.Store.AdvanceSimulatedTasks(ctx); err != nil {
+		return nil, err
+	}
+	return r.Store.ListPendingProviderTasks(ctx, 30)
 }
 
 func (r *Runner) Tick(ctx context.Context) error {
-	if err := r.Store.RecoverExpiredProviderSubmissions(ctx); err != nil {
-		return err
-	}
-	tasks, err := r.Store.ListPendingProviderTasks(ctx, 30)
+	tasks, err := r.pendingTasks(ctx)
 	if err != nil {
 		return err
 	}
-	for i := range tasks {
-		t := &tasks[i]
-		if t.UpstreamTaskID != "" {
-			claimed, claimToken, claimErr := r.Store.ClaimTaskForPollWithToken(ctx, t.ID)
-			if claimErr != nil {
-				log.Printf("claim poll %s: %v", t.PublicID, claimErr)
-				continue
-			}
-			if !claimed {
-				continue
-			}
-			t.ClaimToken = claimToken
-			if t.ExecutionDeadline != nil && time.Now().After(*t.ExecutionDeadline) {
-				reason := "供应商执行超时"
-				if t.UpstreamStatus == "WAITING_STORAGE" {
-					reason = "对象存储交付等待超时"
-				}
-				if err := r.Store.FailTaskUpstreamWithToken(ctx, t.ID, reason, claimToken); err != nil {
-					log.Printf("timeout %s: %v", t.PublicID, err)
-				}
-				continue
-			}
-			if err := r.poll(ctx, t); err != nil {
-				log.Printf("poll %s: %v", t.PublicID, err)
-				// Transient poll failures release the lease and back off. The
-				// deadline check above turns a long-running task into a refund.
-				backoff := time.Duration(1<<minInt(t.PollAttempts, 5)) * time.Second
-				if retryErr := r.Store.RecordProviderPollFailureWithToken(ctx, t.ID, err.Error(), backoff, claimToken); retryErr != nil {
-					log.Printf("record poll failure %s: %v", t.PublicID, retryErr)
-				}
-			}
-			continue
+	var running sync.WaitGroup
+	slots := make(chan struct{}, r.Cfg.WorkerConcurrency())
+	for _, task := range tasks {
+		select {
+		case slots <- struct{}{}:
+		case <-ctx.Done():
+			running.Wait()
+			return ctx.Err()
 		}
-		claimed, claimToken, err := r.Store.ClaimTaskForDispatchWithToken(ctx, t.ID)
-		if err != nil {
-			log.Printf("claim dispatch %s: %v", t.PublicID, err)
-			continue
+		running.Add(1)
+		go func(task store.ProviderTask) {
+			defer running.Done()
+			defer func() { <-slots }()
+			if ctx.Err() == nil {
+				r.processTask(ctx, &task)
+			}
+		}(task)
+	}
+	running.Wait()
+	return ctx.Err()
+}
+
+func (r *Runner) processTask(ctx context.Context, t *store.ProviderTask) {
+	if t.UpstreamTaskID != "" {
+		pollCtx, cancel := context.WithTimeout(ctx, 100*time.Second)
+		defer cancel()
+		claimed, claimToken, claimErr := r.Store.ClaimTaskForPollWithToken(pollCtx, t.ID)
+		if claimErr != nil {
+			log.Printf("claim poll %s: %v", t.PublicID, claimErr)
+			return
 		}
 		if !claimed {
-			continue
+			return
 		}
 		t.ClaimToken = claimToken
 		if t.ExecutionDeadline != nil && time.Now().After(*t.ExecutionDeadline) {
-			if timeoutErr := r.Store.FailTaskUpstreamWithToken(ctx, t.ID, "任务执行超时", claimToken); timeoutErr != nil {
-				log.Printf("timeout %s: %v", t.PublicID, timeoutErr)
+			reason := "供应商执行超时"
+			if t.UpstreamStatus == "WAITING_STORAGE" {
+				reason = "对象存储交付等待超时"
 			}
-			continue
+			if err := r.Store.FailTaskUpstreamWithToken(ctx, t.ID, reason, claimToken); err != nil {
+				log.Printf("timeout %s: %v", t.PublicID, err)
+			}
+			return
 		}
-		if err := r.dispatchLockedOffering(ctx, t, claimToken); err != nil {
-			log.Printf("dispatch %s: %v", t.PublicID, err)
-			var uncertain submitUncertainError
-			if errors.As(err, &uncertain) {
-				// Persist the uncertainty even when shutdown cancelled the parent
-				// request, with a short bound. A database outage is recovered by
-				// the expired-submit sweep on the next healthy worker tick.
-				finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				unknownErr := r.Store.MarkTaskSubmissionUnknownWithRequestID(finalizeCtx, t.ID, err.Error(), claimToken, uncertain.providerRequestID)
-				cancel()
-				if unknownErr != nil {
-					log.Printf("mark submit unknown %s: %v", t.PublicID, unknownErr)
-				}
-			} else {
-				_ = r.Store.FailTaskUpstreamWithToken(ctx, t.ID, err.Error(), claimToken)
+		if err := r.poll(pollCtx, t); err != nil {
+			log.Printf("poll %s: %v", t.PublicID, err)
+			// Transient poll failures release the lease and back off. The
+			// deadline check above turns a long-running task into a refund.
+			backoff := time.Duration(1<<minInt(t.PollAttempts, 5)) * time.Second
+			if retryErr := r.Store.RecordProviderPollFailureWithToken(ctx, t.ID, err.Error(), backoff, claimToken); retryErr != nil {
+				log.Printf("record poll failure %s: %v", t.PublicID, retryErr)
 			}
 		}
+		return
 	}
-	if err := r.Store.AdvanceSimulatedTasks(ctx); err != nil {
-		return err
+	claimed, claimToken, err := r.Store.ClaimTaskForDispatchWithToken(ctx, t.ID)
+	if err != nil {
+		log.Printf("claim dispatch %s: %v", t.PublicID, err)
+		return
 	}
-	return nil
+	if !claimed {
+		return
+	}
+	t.ClaimToken = claimToken
+	if t.ExecutionDeadline != nil && time.Now().After(*t.ExecutionDeadline) {
+		if timeoutErr := r.Store.FailTaskUpstreamWithToken(ctx, t.ID, "任务执行超时", claimToken); timeoutErr != nil {
+			log.Printf("timeout %s: %v", t.PublicID, timeoutErr)
+		}
+		return
+	}
+	if err := r.dispatchLockedOffering(ctx, t, claimToken); err != nil {
+		log.Printf("dispatch %s: %v", t.PublicID, err)
+		var uncertain submitUncertainError
+		if errors.As(err, &uncertain) {
+			// Persist the uncertainty even when shutdown cancelled the parent
+			// request, with a short bound. A database outage is recovered by
+			// the expired-submit sweep on the next healthy worker tick.
+			finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			unknownErr := r.Store.MarkTaskSubmissionUnknownWithRequestID(finalizeCtx, t.ID, err.Error(), claimToken, uncertain.providerRequestID)
+			cancel()
+			if unknownErr != nil {
+				log.Printf("mark submit unknown %s: %v", t.PublicID, unknownErr)
+			}
+		} else {
+			_ = r.Store.FailTaskUpstreamWithToken(ctx, t.ID, err.Error(), claimToken)
+		}
+	}
 }
 
 func minInt(a, b int) int {
@@ -169,8 +196,16 @@ func (r *Runner) dispatchLockedOffering(ctx context.Context, t *store.ProviderTa
 		baseURL = r.Cfg.AutoDLBaseURL
 	}
 	client := autodl.New(baseURL, token, authHeader)
-	body := buildProviderRequestBody(t)
-	if !isTextCreation(t.ClientWorkflow) {
+	body, err := buildProviderRequestBody(t)
+	if err != nil {
+		return err
+	}
+	inlineMedia := providerSupportsInlineReferences(providerWorkflowCode(t))
+	if inlineMedia {
+		if err := r.attachInlineReferences(ctx, t, body); err != nil {
+			return err
+		}
+	} else if !isTextCreation(t.ClientWorkflow) {
 		storeClient := r.objectStore(ctx)
 		if !storeClient.Configured() {
 			return r.Store.MarkTaskWaitingForConfigurationWithToken(ctx, t.ID, "对象存储尚未配置，无法提交图片素材", claimToken)
@@ -185,8 +220,10 @@ func (r *Runner) dispatchLockedOffering(ctx context.Context, t *store.ProviderTa
 			return err
 		}
 	}
-	if err := r.attachReferenceAudio(ctx, t, body); err != nil {
-		return r.Store.MarkTaskWaitingForConfigurationWithToken(ctx, t.ID, fmt.Sprintf("对象存储暂不可用: %v", err), claimToken)
+	if !inlineMedia {
+		if err := r.attachReferenceAudio(ctx, t, body); err != nil {
+			return r.Store.MarkTaskWaitingForConfigurationWithToken(ctx, t.ID, fmt.Sprintf("对象存储暂不可用: %v", err), claimToken)
+		}
 	}
 	if err := r.Store.MarkTaskSubmitStarted(ctx, t.ID, claimToken); err != nil {
 		return err
@@ -195,11 +232,7 @@ func (r *Runner) dispatchLockedOffering(ctx context.Context, t *store.ProviderTa
 	if t.ExecutionType == "api" {
 		res, err = client.SubmitAPI(ctx, t.APIModelCode, t.APIVersion, body)
 	} else {
-		workflowCode := t.UpstreamWorkflowID
-		if t.WorkflowCode != "" {
-			workflowCode = t.WorkflowCode
-		}
-		res, err = client.Submit(ctx, workflowCode, body)
+		res, err = client.Submit(ctx, providerWorkflowCode(t), body)
 	}
 	if err != nil {
 		if autodl.IsSubmitUncertain(err) {
@@ -221,11 +254,34 @@ func (r *Runner) dispatchLockedOffering(ctx context.Context, t *store.ProviderTa
 	return nil
 }
 
-func buildProviderRequestBody(t *store.ProviderTask) map[string]any {
+func providerWorkflowCode(t *store.ProviderTask) string {
+	if t.WorkflowCode != "" {
+		return t.WorkflowCode
+	}
+	return t.UpstreamWorkflowID
+}
+
+func buildProviderRequestBody(t *store.ProviderTask) (map[string]any, error) {
+	workflowCode := providerWorkflowCode(t)
+	resolution, err := routing.MapWorkflowResolutionToUpstream(workflowCode, t.Resolution, t.AspectRatio)
+	if err != nil {
+		return nil, err
+	}
 	body := map[string]any{
 		"prompt":     t.Prompt,
 		"duration":   t.DurationSec,
-		"resolution": routing.MapResolutionToUpstream(t.Resolution, t.AspectRatio),
+		"resolution": resolution,
+	}
+	// Execution parameters are frozen in each task snapshot. A configured seed
+	// therefore remains reproducible even when the supplier setup later changes.
+	if workflowCode == "minimax_h3_zm_u30" {
+		if configured, ok := t.ParameterMapping["seed"]; ok {
+			seed, err := u30Seed(configured)
+			if err != nil {
+				return nil, err
+			}
+			body["seed"] = seed
+		}
 	}
 	// Workflow contracts express audio through their own accepted fields. Only
 	// API executions receive a generic generated-audio switch.
@@ -239,7 +295,203 @@ func buildProviderRequestBody(t *store.ProviderTask) map[string]any {
 			}
 		}
 	}
-	return body
+	return body, nil
+}
+
+func u30Seed(value any) (int64, error) {
+	const maxSeed = 999999999999999
+	invalid := errors.New("U30 seed 必须是 0–999999999999999 的整数")
+	var seed int64
+	switch value := value.(type) {
+	case int:
+		seed = int64(value)
+	case int64:
+		seed = value
+	case json.Number:
+		var err error
+		seed, err = value.Int64()
+		if err != nil {
+			return 0, invalid
+		}
+	case float64:
+		if math.IsNaN(value) || math.IsInf(value, 0) || value != math.Trunc(value) || value < 0 || value > maxSeed {
+			return 0, invalid
+		}
+		seed = int64(value)
+	default:
+		return 0, invalid
+	}
+	if seed < 0 || seed > maxSeed {
+		return 0, invalid
+	}
+	return seed, nil
+}
+
+// Only workflows whose official media input contract accepts data URLs use
+// inline bytes. Other locked workflows retain their existing URL delivery.
+func providerSupportsInlineReferences(workflow string) bool {
+	switch workflow {
+	case "minimax_h3_lightx2v", "minimax_h3_zm_u08", "minimax_h3_zm_u24", "minimax_h3_zm_u30":
+		return true
+	default:
+		return false
+	}
+}
+
+type providerReference struct {
+	field, kind string
+	source      store.SourceRefItem
+}
+
+func inlineReferenceFields(t *store.ProviderTask) ([]providerReference, error) {
+	workflow := providerWorkflowCode(t)
+	if !providerSupportsInlineReferences(workflow) {
+		return nil, errors.New("工作流尚未验证内联参考素材")
+	}
+	meta := t.SourceMeta
+	if meta.VisualEmpty() && t.SourceRef != "" {
+		kind := t.SourceType
+		if kind == "" {
+			kind = "upload"
+		}
+		item := store.SourceRefItem{Type: kind, ID: t.SourceRef}
+		meta.First = &item
+	}
+	var fields []providerReference
+	if workflow == "minimax_h3_lightx2v" {
+		if meta.First == nil {
+			return nil, errors.New("首尾帧任务缺少首帧")
+		}
+		last := meta.Last
+		if last == nil {
+			last = meta.First
+		}
+		fields = append(fields, providerReference{"first_frame", "image", *meta.First}, providerReference{"last_frame", "image", *last})
+	} else {
+		refs := meta.Refs
+		if len(refs) == 0 && meta.First != nil {
+			refs = []store.SourceRefItem{*meta.First}
+		}
+		if len(refs) < 1 || len(refs) > 9 {
+			return nil, errors.New("多图任务需要 1–9 张参考图")
+		}
+		for i, item := range refs {
+			fields = append(fields, providerReference{fmt.Sprintf("ref_image_%d", i), "image", item})
+		}
+	}
+	if meta.Audio != nil {
+		if workflow == "minimax_h3_lightx2v" {
+			return nil, errors.New("首尾帧工作流不支持参考音频")
+		}
+		field := "ref_audio_0"
+		if configured, ok := t.ParameterMapping["audioField"].(string); ok && configured != "" {
+			field = configured
+		}
+		if workflow == "minimax_h3_zm_u30" && field != "ref_audio_0" {
+			return nil, errors.New("U30 参考音频映射必须为 ref_audio_0")
+		}
+		fields = append(fields, providerReference{field, "audio", *meta.Audio})
+	}
+	return fields, nil
+}
+
+// Resolve ownership through the existing asset/upload path before reading any
+// local or trusted object bytes. The supplier need not reach private storage.
+func (r *Runner) attachInlineReferences(ctx context.Context, t *store.ProviderTask, body map[string]any) error {
+	fields, err := inlineReferenceFields(t)
+	if err != nil {
+		return err
+	}
+	objects := r.objectStore(ctx)
+	remaining := int64(50 << 20)
+	for _, ref := range fields {
+		path, contentType, remote, err := r.Store.ResolveLocalImage(ctx, t.UserID, ref.source)
+		if err != nil {
+			return err
+		}
+		dataURL, size, err := inlineProviderReference(ctx, objects, path, contentType, remote, ref.kind, remaining)
+		if err != nil {
+			return err
+		}
+		remaining -= size
+		body[ref.field] = dataURL
+	}
+	if t.SourceMeta.Audio != nil && providerWorkflowCode(t) != "minimax_h3_zm_u30" {
+		if field, ok := t.ParameterMapping["audioDurationField"].(string); ok && field != "" {
+			body[field] = t.DurationSec
+		}
+	}
+	return nil
+}
+
+func inlineProviderReference(ctx context.Context, objects blob.Store, path, contentType, remote, kind string, maxBytes int64) (string, int64, error) {
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
+	if maxBytes <= 0 {
+		return "", 0, errors.New("参考媒体合计超过 50MiB")
+	}
+	contentType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return "", 0, errors.New("参考素材 MIME 类型无效")
+	}
+	if contentType == "audio/x-wav" || contentType == "audio/wave" {
+		contentType = "audio/wav"
+	}
+	validImage := kind == "image" && (contentType == "image/png" || contentType == "image/jpeg" || contentType == "image/webp")
+	validAudio := kind == "audio" && (contentType == "audio/mpeg" || contentType == "audio/wav" || contentType == "audio/flac")
+	if !validImage && !validAudio {
+		return "", 0, errors.New("不支持该参考素材类型")
+	}
+	var reader io.ReadCloser
+	if path != "" {
+		reader, err = os.Open(path)
+		if err != nil {
+			return "", 0, errors.New("本地参考素材读取失败")
+		}
+	} else {
+		if objects == nil || !objects.Configured() || remote == "" {
+			return "", 0, errors.New("参考素材不可用")
+		}
+		// RefreshGetURL also checks that the URL belongs to the configured
+		// bucket. Never fetch an arbitrary URL supplied through asset metadata.
+		url, err := objects.RefreshGetURL(ctx, remote, 5*time.Minute)
+		if err != nil {
+			return "", 0, errors.New("参考素材对象地址不可用")
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return "", 0, errors.New("参考素材对象地址无效")
+		}
+		client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}
+		res, err := client.Do(req)
+		if err != nil {
+			// Do not retain signed query strings from transport errors.
+			return "", 0, errors.New("参考素材对象读取失败")
+		}
+		if res.StatusCode != http.StatusOK {
+			res.Body.Close()
+			return "", 0, fmt.Errorf("参考素材对象读取状态 %d", res.StatusCode)
+		}
+		reader = res.Body
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if err != nil {
+		return "", 0, errors.New("参考素材读取失败")
+	}
+	if int64(len(data)) > maxBytes {
+		return "", 0, errors.New("参考媒体合计超过 50MiB")
+	}
+	if len(data) == 0 {
+		return "", 0, errors.New("参考素材为空")
+	}
+	if validImage && http.DetectContentType(data) != contentType {
+		return "", 0, errors.New("图片内容与 MIME 类型不一致")
+	}
+	return "data:" + contentType + ";base64," + base64.StdEncoding.EncodeToString(data), int64(len(data)), nil
 }
 
 func (r *Runner) attachReferenceAudio(ctx context.Context, t *store.ProviderTask, body map[string]any) error {

@@ -10,6 +10,7 @@ import (
 )
 
 var ErrNotFound = errors.New("not found")
+var ErrAuthStateChanged = errors.New("authentication state changed")
 
 type Store struct {
 	Pool *pgxpool.Pool
@@ -63,10 +64,20 @@ func (s *Store) CreateUserWithWallet(ctx context.Context, email, passwordHash, d
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	user, err := createUserWithWalletTx(ctx, tx, email, passwordHash, displayName, workspaceName, balance)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return user, nil
+}
 
+func createUserWithWalletTx(ctx context.Context, tx pgx.Tx, email, passwordHash, displayName, workspaceName string, balance float64) (*User, error) {
 	publicID := "u_" + shortID()
 	var user User
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 INSERT INTO users (public_id, email, password_hash, display_name, role, status)
 VALUES ($1, $2, $3, $4, 'user', 'active')
 RETURNING id, public_id, email, password_hash, display_name, role, status, token_version, email_verified_at, created_at, updated_at
@@ -96,9 +107,6 @@ VALUES ($1,$2,'default作品','系统默认工程',TRUE,$3::jsonb)`, prjID, user
 		return nil, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE user_drafts SET current_project_public_id=$1 WHERE user_id=$2`, prjID, user.ID); err != nil {
-		return nil, err
-	}
-	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return &user, nil
@@ -160,6 +168,69 @@ INSERT INTO refresh_tokens (user_id, token_hash, expires_at) VALUES ($1, $2, $3)
 	return err
 }
 
+// Token issuance is fenced by the identity version that was authenticated.
+// A concurrent freeze, role change or password reset cannot issue a usable
+// replacement refresh token after revoking the previous identity version.
+func (s *Store) SaveRefreshTokenForVersion(ctx context.Context, userID int64, version int, tokenHash string, expiresAt time.Time) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var current int
+	var status string
+	err = tx.QueryRow(ctx, `SELECT token_version,status FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, userID).Scan(&current, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrAuthStateChanged
+	}
+	if err != nil {
+		return err
+	}
+	if current != version || status != "active" {
+		return ErrAuthStateChanged
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO refresh_tokens(user_id,token_hash,expires_at) VALUES($1,$2,$3)`, userID, tokenHash, expiresAt); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// Consume a refresh token exactly once. Lock users before refresh rows, using
+// the same order as account administration and password-reset transactions.
+func (s *Store) ConsumeRefreshToken(ctx context.Context, tokenHash string) (*User, error) {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	var userID int64
+	err = tx.QueryRow(ctx, `SELECT user_id FROM refresh_tokens WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at>NOW()`, tokenHash).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrAuthStateChanged
+	}
+	if err != nil {
+		return nil, err
+	}
+	user, err := scanUser(tx.QueryRow(ctx, `SELECT id,public_id,email,password_hash,display_name,role,status,token_version,email_verified_at,created_at,updated_at FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, userID))
+	if errors.Is(err, ErrNotFound) {
+		return nil, ErrAuthStateChanged
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !user.IsActive() {
+		return nil, ErrAuthStateChanged
+	}
+	tag, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=NOW() WHERE token_hash=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>NOW()`, tokenHash, userID)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() != 1 {
+		return nil, ErrAuthStateChanged
+	}
+	return user, tx.Commit(ctx)
+}
+
 func (s *Store) RevokeRefreshToken(ctx context.Context, tokenHash string) error {
 	_, err := s.Pool.Exec(ctx, `
 UPDATE refresh_tokens SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL`, tokenHash)
@@ -187,8 +258,22 @@ func (s *Store) MarkEmailVerified(ctx context.Context, userID int64) error {
 }
 
 func (s *Store) UpdatePasswordHash(ctx context.Context, userID int64, passwordHash string) error {
-	_, err := s.Pool.Exec(ctx, `UPDATE users SET password_hash = $1, token_version = token_version + 1, updated_at = NOW() WHERE id = $2`, passwordHash, userID)
-	return err
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE users SET password_hash=$1,token_version=token_version+1,updated_at=NOW() WHERE id=$2 AND deleted_at IS NULL`, passwordHash, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return ErrNotFound
+	}
+	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Store) CountUsers(ctx context.Context) (int, error) {

@@ -1,0 +1,4 @@
+/* Component-only snapshots keep the background independent of page scroll. */
+[data-slot='dialog-overlay'] {
+  background: var(--background);
+}

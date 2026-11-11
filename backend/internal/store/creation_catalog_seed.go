@@ -63,17 +63,22 @@ ON CONFLICT (mode_id, model_id) DO NOTHING`, item.code); err != nil {
 		audio                    bool
 	}
 	// Keep the initial production catalog intentionally small. These are the
-	// four AutoDL H3 workflows that have been selected for the first creator
-	// acceptance pass; adding an execution remains an explicit admin action.
+	// AutoDL H3 workflows selected for creator acceptance. U30 is registered
+	// alongside the existing supply without replacing administrator settings.
 	seeds := []offeringSeed{
 		{"off_h3_text_lightx", "text_to_video", "H3 文生视频（无图）", "minimax_h3_lightx2v_no_pic", 15, []string{"480P", "768P"}, false},
 		{"off_h3_first_last_lightx", "first_last_frame_to_video", "H3 首尾帧生成视频（10秒）", "minimax_h3_lightx2v", 10, []string{"480P", "768P"}, false},
 		{"off_h3_multi_zm_u24", "multi_image_to_video", "H3 多图多音频生视频（升级画质）", "minimax_h3_zm_u24", 15, []string{"480P", "768P"}, true},
 		{"off_h3_multi_zm_u08", "multi_image_to_video", "H3 多图多音频生视频（高速版）", "minimax_h3_zm_u08", 15, []string{"480P", "768P"}, true},
+		{"off_h3_multi_zm_u30", "multi_image_to_video", "H3 多图参考生视频（U30）", "minimax_h3_zm_u30", 15, []string{"480P", "768P", "960P"}, true},
 	}
 	for _, item := range seeds {
 		resolutions, _ := json.Marshal(item.resolutions)
-		aspects, _ := json.Marshal([]string{"16:9", "9:16", "1:1"})
+		aspectOptions := []string{"16:9", "9:16", "1:1"}
+		if item.workflow == "minimax_h3_zm_u30" {
+			aspectOptions = []string{"16:9", "9:16"}
+		}
+		aspects, _ := json.Marshal(aspectOptions)
 		minImages, maxImages := 0, 0
 		if item.mode == "multi_image_to_video" {
 			minImages, maxImages = 1, 9
@@ -94,6 +99,12 @@ WHERE supplier.code='autodl'
 ON CONFLICT (supplier_id, model_id, mode_id, upstream_workflow_id) DO NOTHING`,
 			item.id, item.name, item.workflow, item.maxDuration, string(resolutions), string(aspects), minImages, maxImages, item.mode, item.audio, "{}"); err != nil {
 			return fmt.Errorf("seed offering %s: %w", item.mode, err)
+		}
+		// Register U30 capabilities, but do not invent procurement or retail
+		// prices. It becomes routable once its real execution costs are configured;
+		// 960P also requires an explicit mode-level retail rule.
+		if item.workflow == "minimax_h3_zm_u30" {
+			continue
 		}
 		audioOptions := []bool{false}
 		if item.audio {

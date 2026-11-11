@@ -360,7 +360,7 @@ func (h *ClientHandler) ListTasks(c *gin.Context) {
 	user := middleware.CurrentUser(c)
 	page, _ := strconv.Atoi(c.Query("page"))
 	pageSize, _ := strconv.Atoi(c.Query("pageSize"))
-	items, total, counts, err := h.Store.ListTasks(c.Request.Context(), user.ID, c.Query("status"), page, pageSize)
+	items, total, counts, err := h.Store.ListTasksMatching(c.Request.Context(), user.ID, c.Query("status"), page, pageSize, c.Query("keyword"))
 	if err != nil {
 		response.Fail(c, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
@@ -377,6 +377,9 @@ func (h *ClientHandler) ListTasks(c *gin.Context) {
 	}
 	if pageSize < 1 {
 		pageSize = 10
+	}
+	if pageSize > 100 {
+		pageSize = 100
 	}
 	response.OK(c, gin.H{"items": list, "total": total, "page": page, "pageSize": pageSize, "counts": counts})
 }

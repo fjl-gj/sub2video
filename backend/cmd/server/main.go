@@ -91,7 +91,7 @@ func main() {
 
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	defer workerCancel()
-	worker.Start(workerCtx, st, cfg, 4*time.Second)
+	workerDone := worker.Start(workerCtx, st, cfg, 4*time.Second)
 
 	r := server.NewRouter(cfg, st, authSvc, mailSvc)
 
@@ -124,10 +124,16 @@ func main() {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
+	workerCancel()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(shutdownCtx)
+	select {
+	case <-workerDone:
+	case <-shutdownCtx.Done():
+		log.Printf("provider worker shutdown: %v", shutdownCtx.Err())
+	}
 }
 
 func ensureDemoUser(ctx context.Context, st *store.Store, cfg config.Config) error {

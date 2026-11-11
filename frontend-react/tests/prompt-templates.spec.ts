@@ -1,0 +1,133 @@
+import { expect, test, type Page } from '@playwright/test'
+import { mockApi } from './fixtures'
+
+async function recordGenerationWrites(page: Page) {
+  const writes: string[] = []
+  await page.route('**/api/v1/client/**', route => {
+    const request = route.request()
+    if (request.method() !== 'GET') writes.push(new URL(request.url()).pathname)
+    return route.fallback()
+  })
+  return writes
+}
+
+test('template rail scrolls by button and keyboard, then resets for a filtered category', async ({ page }) => {
+  await mockApi(page)
+  const writes = await recordGenerationWrites(page)
+  await page.goto('/app/create')
+  const rail = page.getByRole('group', { name: '提示词模板列表', exact: true })
+  const left = page.getByRole('button', { name: '向左滚动模板', exact: true })
+  const right = page.getByRole('button', { name: '向右滚动模板', exact: true })
+  await expect(left).toBeDisabled()
+  await expect(right).toBeEnabled()
+  await right.click()
+  await expect.poll(() => rail.evaluate(element => element.scrollLeft)).toBeGreaterThan(0)
+  await page.getByRole('button', { name: '查看模板 瓶身光影', exact: true }).focus()
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Tab')
+  const last = page.getByRole('button', { name: '查看模板 多图同一人', exact: true })
+  await expect(last).toBeFocused()
+  await expect(right).toBeDisabled()
+  const box = await last.boundingBox()
+  const bounds = await rail.boundingBox()
+  expect(box!.x).toBeGreaterThanOrEqual(bounds!.x)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width + 1)
+  await page.getByRole('group', { name: '模板分类' }).getByRole('button', { name: '商业', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^查看模板 / })).toHaveCount(1)
+  await expect(left).toBeDisabled()
+  await expect(right).toBeDisabled()
+  await expect.poll(() => rail.evaluate(element => element.scrollLeft)).toBe(0)
+  expect(writes).toEqual([])
+})
+
+test('a template changes the draft only after explicit application and never generates automatically', async ({ page }) => {
+  await mockApi(page)
+  const writes = await recordGenerationWrites(page)
+  await page.goto('/app/create')
+  await page.getByLabel('画面描述', { exact: true }).fill('这段草稿需要由我决定是否替换')
+  await page.getByRole('button', { name: '查看模板 瓶身光影', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('应用后将替换当前草稿的提示词与创作模式')
+  await expect(page.getByRole('dialog')).toContainText('构图示意')
+  await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('这段草稿需要由我决定是否替换')
+  expect(writes).toEqual([])
+  await page.getByRole('button', { name: '保留当前草稿', exact: true }).click()
+  await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('这段草稿需要由我决定是否替换')
+  await page.getByRole('button', { name: '查看模板 瓶身光影', exact: true }).click()
+  await page.getByRole('button', { name: '应用到草稿', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue(/^一只无品牌的透明香水瓶/)
+  await expect(page.getByLabel('画面描述', { exact: true })).toBeFocused()
+  await expect(page.getByRole('tab', { name: '文生视频', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeDisabled()
+  expect(writes).toEqual([])
+})
+
+test('reference templates require the creator to supply the actual images before estimating', async ({ page }) => {
+  await mockApi(page)
+  const writes = await recordGenerationWrites(page)
+  await page.goto('/app/create')
+  await page.getByRole('button', { name: '查看模板 首尾之间', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('需要自行提供首帧和尾帧各一张图片')
+  await page.getByRole('button', { name: '应用到草稿', exact: true }).click()
+  await expect(page.getByRole('tab', { name: '首尾帧', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue(/^以提供的首帧为起点/)
+  await expect(page.getByLabel('首帧图片', { exact: true })).toHaveCount(1)
+  await expect(page.getByLabel('尾帧图片', { exact: true })).toHaveCount(1)
+  await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeDisabled()
+  expect(writes).toEqual([])
+})
+
+test('template categories filter the six editorial examples without editing the draft', async ({ page }) => {
+  await mockApi(page)
+  const writes = await recordGenerationWrites(page)
+  await page.goto('/app/create')
+  await expect(page.getByRole('button', { name: /^查看模板 / })).toHaveCount(6)
+  await page.getByLabel('画面描述', { exact: true }).fill('继续使用我的想法')
+  const filters = page.getByRole('group', { name: '模板分类' })
+  await filters.getByRole('button', { name: '风景', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^查看模板 / })).toHaveCount(2)
+  await expect(filters.getByRole('button', { name: '风景', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await filters.getByRole('button', { name: '商业', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^查看模板 / })).toHaveCount(1)
+  await filters.getByRole('button', { name: '全部', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^查看模板 / })).toHaveCount(6)
+  await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('继续使用我的想法')
+  expect(writes).toEqual([])
+})
+
+test('a cross-tab draft conflict prevents an already open template from replacing the newer draft', async ({ page, context }) => {
+  await mockApi(page)
+  const writes = await recordGenerationWrites(page)
+  await page.goto('/app/create')
+  await page.getByLabel('画面描述', { exact: true }).fill('原页面的草稿')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('s2v.react-draft-revision.usr_fixture'))).toBeTruthy()
+  const other = await context.newPage()
+  await mockApi(other)
+  try {
+    await other.goto('/app/create')
+    await expect(other.getByLabel('画面描述', { exact: true })).toHaveValue('原页面的草稿')
+    await page.getByRole('button', { name: '查看模板 海岸晨光', exact: true }).click()
+    await expect(page.getByRole('button', { name: '应用到草稿', exact: true })).toBeEnabled()
+    await other.getByLabel('画面描述', { exact: true }).fill('另一页面已经保留的新草稿')
+    await expect(page.getByRole('dialog')).toContainText('当前草稿暂时不可替换')
+    await expect(page.getByRole('button', { name: '应用到草稿', exact: true })).toBeDisabled()
+    await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('原页面的草稿')
+    expect(writes).toEqual([])
+  } finally { await other.close() }
+})
+
+test('an unavailable creation mode cannot be activated by a static template', async ({ page }) => {
+  await mockApi(page)
+  const writes = await recordGenerationWrites(page)
+  await page.route('**/api/v1/client/create/catalog', route => route.fulfill({ json: {
+    modes: [{ id: 'mode_text', inputType: 'text', name: '文生视频', description: '', enabled: true }],
+    carriers: [], models: [],
+  } }))
+  await page.goto('/app/create')
+  await page.getByLabel('画面描述', { exact: true }).fill('可用模式下的原草稿')
+  await page.getByRole('button', { name: '查看模板 首尾之间', exact: true }).click()
+  await page.getByRole('button', { name: '应用到草稿', exact: true }).click()
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+  await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('可用模式下的原草稿')
+  expect(writes).toEqual([])
+})

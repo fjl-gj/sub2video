@@ -117,7 +117,7 @@ func (s *Store) Redeem(ctx context.Context, userID int64, code string) (amount, 
 	var usedCount int
 	err = tx.QueryRow(ctx, `
 SELECT id, amount::float8, label, max_uses, used_count FROM redeem_codes
-WHERE code = $1 AND (expires_at IS NULL OR expires_at > NOW())`, normalized).Scan(&codeID, &amount, &label, &maxUses, &usedCount)
+WHERE code = $1 AND (expires_at IS NULL OR expires_at > NOW()) FOR UPDATE`, normalized).Scan(&codeID, &amount, &label, &maxUses, &usedCount)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, 0, errors.New("兑换码无效或已过期")
 	}

@@ -341,8 +341,14 @@ VALUES ($1, $2, 'task_charge', $3, $4, 'task', $5, $6)`,
 }
 
 func (s *Store) ListTasks(ctx context.Context, userID int64, statusCNFilter string, page, pageSize int) ([]Task, int, map[string]int, error) {
+	return s.ListTasksMatching(ctx, userID, statusCNFilter, page, pageSize, "")
+}
+
+func (s *Store) ListTasksMatching(ctx context.Context, userID int64, statusCNFilter string, page, pageSize int, keyword string) ([]Task, int, map[string]int, error) {
+	keyword = strings.TrimSpace(keyword)
+	const filter = `WHERE user_id=$1 AND ($2='' OR STRPOS(LOWER(public_id),LOWER($2))>0 OR STRPOS(LOWER(title),LOWER($2))>0)`
 	counts := map[string]int{"全部": 0, "排队中": 0, "生成中": 0, "已完成": 0, "失败": 0}
-	rows, err := s.Pool.Query(ctx, `SELECT status, COUNT(*) FROM generation_tasks WHERE user_id = $1 GROUP BY status`, userID)
+	rows, err := s.Pool.Query(ctx, `SELECT status, COUNT(*) FROM generation_tasks `+filter+` GROUP BY status`, userID, keyword)
 	if err != nil {
 		return nil, 0, nil, err
 	}
@@ -357,6 +363,10 @@ func (s *Store) ListTasks(ctx context.Context, userID int64, statusCNFilter stri
 		counts[cn] += c
 		counts["全部"] += c
 	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, nil, err
+	}
+	rows.Close()
 
 	if page < 1 {
 		page = 1
@@ -364,21 +374,24 @@ func (s *Store) ListTasks(ctx context.Context, userID int64, statusCNFilter stri
 	if pageSize < 1 {
 		pageSize = 10
 	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
 
 	query := `SELECT public_id, title, workflow, status, progress, duration_sec, resolution, cost::float8, thumb_url, saved_to_project, completed_at, created_at, updated_at,
 ` + taskClientActionsSQL + `
-FROM generation_tasks WHERE user_id = $1`
-	args := []any{userID}
+FROM generation_tasks ` + filter
+	args := []any{userID, keyword}
 	if statusCNFilter != "" && statusCNFilter != "全部" {
-		query += ` AND status = $2`
+		query += ` AND status = $3`
 		args = append(args, statusDB(statusCNFilter))
 	}
-	query += ` ORDER BY updated_at DESC`
+	query += ` ORDER BY updated_at DESC, id DESC`
 
-	countQuery := `SELECT COUNT(*) FROM generation_tasks WHERE user_id = $1`
-	countArgs := []any{userID}
+	countQuery := `SELECT COUNT(*) FROM generation_tasks ` + filter
+	countArgs := []any{userID, keyword}
 	if statusCNFilter != "" && statusCNFilter != "全部" {
-		countQuery += ` AND status = $2`
+		countQuery += ` AND status = $3`
 		countArgs = append(countArgs, statusDB(statusCNFilter))
 	}
 	var total int
@@ -393,7 +406,7 @@ FROM generation_tasks WHERE user_id = $1`
 	}
 	defer rows.Close()
 
-	var items []Task
+	items := make([]Task, 0)
 	for rows.Next() {
 		var canCancel, reviewRequired bool
 		t, err := scanTask(rows, &canCancel, &reviewRequired)

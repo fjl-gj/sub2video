@@ -1,0 +1,11 @@
+/* Geist Variable 1.800: official, unmodified and self-hosted.
+ * Source, pinned revision, hash and OFL: /fonts/geist-v1/manifest.json.
+ * Chinese uses the system sans-serif fallback in index.css.
+ */
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/fonts/geist-v1/geist-variable.woff2') format('woff2');
+}

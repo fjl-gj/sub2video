@@ -60,10 +60,19 @@ type Config struct {
 	COSBucket         string
 	COSRegion         string
 	PromoteAdminEmail string
+
+	ProviderWorkerConcurrency int
 }
 
 func (c Config) IsProduction() bool {
 	return c.Env == EnvProduction
+}
+
+func (c Config) WorkerConcurrency() int {
+	if c.ProviderWorkerConcurrency == 0 {
+		return 4
+	}
+	return c.ProviderWorkerConcurrency
 }
 
 // CORSOrigins returns the exact origins allowed to call the API.
@@ -114,12 +123,17 @@ func Load() Config {
 		COSBucket:         env("SUB2VIDEO_COS_BUCKET", ""),
 		COSRegion:         env("SUB2VIDEO_COS_REGION", ""),
 		PromoteAdminEmail: env("SUB2VIDEO_PROMOTE_ADMIN_EMAIL", defaultPromote),
+
+		ProviderWorkerConcurrency: envWorkerConcurrency(),
 	}
 }
 
 // Validate rejects configurations that are unsafe to run in production.
 // Development mode accepts the documented local defaults.
 func Validate(c Config) error {
+	if c.WorkerConcurrency() < 1 || c.WorkerConcurrency() > 8 {
+		return fmt.Errorf("SUB2VIDEO_WORKER_CONCURRENCY must be an integer between 1 and 8")
+	}
 	switch c.Env {
 	case EnvDevelopment:
 		return nil
@@ -173,6 +187,14 @@ func env(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envWorkerConcurrency() int {
+	value, err := strconv.Atoi(env("SUB2VIDEO_WORKER_CONCURRENCY", "4"))
+	if err != nil || value < 1 || value > 8 {
+		return -1
+	}
+	return value
 }
 
 func envDuration(key string, fallback time.Duration) time.Duration {

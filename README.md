@@ -6,7 +6,8 @@
 
 | 目录 | 职责 |
 | --- | --- |
-| `frontend/` | Vue 3 / TypeScript：官网、客户端、管理端；共用设计系统 |
+| `frontend-react/` | 当前 React 前端，基于 shadcn-admin；用户四入口、管理三入口 |
+| `frontend/` | 保留的旧 Vue 源码与协作者改动 |
 | `backend/` | Go / Gin / PostgreSQL / Redis：身份、路由、账务、任务、Worker、资产 |
 | `deploy/` | 候选哈希校验与前后端发布脚本；执行前必须备份、检查迁移和在途任务 |
 | `docs/` | 当前业务合同、设计系统、历史验收证据和工程审查 |
@@ -23,22 +24,31 @@
 4. [设计系统](./docs/ui/design-system.md)
 5. [后端配置与隔离集成测试](./backend/README.md)
 6. [文档索引](./docs/README.md)
+7. [小云雀式创作与107真实闭环验收](./docs/testing/complete-studio-107-2026-11-10.md)
 
 运行配置通过环境变量注入，不提交 `.env`、Token、数据库连接串或业务数据。开发前检查 Git 状态，保留协作者修改。
 
-## 本地验证
+## 静态检查与远程验证
 
-在 `frontend/` 执行：
+在 `frontend-react/` 执行：
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm lint:check
 pnpm typecheck
 pnpm build
-pnpm test:visual
 ```
 
-`typecheck` 显式检查 app 与 Vite 配置，不向源码目录输出 JavaScript；Vite 配置源仅为 `vite.config.ts`。`test:visual` 历史命名保留，实际同时包含 Mock 交互合同与视觉回归，不能作为真实账务或供应商验收。运行 Mock 测试时可设 `VITE_API_PROXY=http://127.0.0.1:1`、`PLAYWRIGHT_REUSE_EXISTING_SERVER=0`，阻断未匹配请求访问真实后端。
+`typecheck` 检查 React、Vite 和测试，不输出 JavaScript。Playwright 同时覆盖
+交互与视觉，Mock 服务器代理到不可连接地址，不匹配的 API 返回明确错误；
+这些检查不能作为真实账务或供应商验收。使用已安装 Chrome，检查1440px桌面
+与390px手机视口，时区固定 Asia/Shanghai。
+
+服务在107启动和验收，正式入口为 `http://192.168.0.107:12000`。
+浏览器合同/视觉验证设置 `PLAYWRIGHT_BASE_URL` 指向107已部署的候选构建后执行
+`pnpm test`。省略地址会明确报错，测试配置不会自动启动本地Vite服务。
+静态测试入口应默认拒绝业务API，测试中的Mock与正式12000真实业务验收分别记录。
+上游来源及许可证见 `frontend-react/UPSTREAM.md`。
 
 在 `backend/` 执行 `go test -count=1 ./...`。真实数据库测试默认跳过；需按后端 README 配置专用测试数据库与 Redis。禁止将 UAT/生产连接直接交给测试清理逻辑。
 

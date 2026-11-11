@@ -381,16 +381,28 @@ func (h *ProjectHandler) ListAssets(c *gin.Context) {
 	default:
 		typ = ""
 	}
-	items, err := h.Store.ListProjectAssets(c.Request.Context(), user.ID, projectID, typ)
+	items, err := h.Store.SearchProjectAssets(c.Request.Context(), user.ID, projectID, typ, c.Query("keyword"))
 	if err != nil {
 		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
 	}
 	list := make([]gin.H, 0, len(items))
 	for _, it := range items {
-		list = append(list, fileDTO(it, projectID))
+		dto := fileDTO(it.Item, projectID)
+		dto["folderPath"] = it.FolderPath
+		list = append(list, dto)
 	}
 	response.OK(c, gin.H{"items": list, "projectId": projectID})
+}
+
+func (h *ProjectHandler) GetAsset(c *gin.Context) {
+	item, projectID, err := h.Store.FindUserAsset(c.Request.Context(), middleware.CurrentUserID(c), c.Param("assetId"))
+	if err != nil {
+		response.Fail(c, 404, "NOT_FOUND", "素材不存在")
+		return
+	}
+	c.Params = append(c.Params, gin.Param{Key: "id", Value: projectID}, gin.Param{Key: "fileId", Value: item.ID})
+	h.GetFile(c)
 }
 
 func (h *ProjectHandler) Trash(c *gin.Context) {

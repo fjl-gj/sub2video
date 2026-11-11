@@ -1,0 +1,13 @@
+---
+description: Deploy finished frontend work to 107 without waiting to be asked
+alwaysApply: true
+---
+
+# Deploy finished frontend work to 107
+
+When a requested change is ready for the creator-facing or admin frontend, deploy it to 107 in the same turn. Do not wait for another “推上 107” or “部署”.
+
+- Host: `root@192.168.0.107`. Frontend root: `/opt/sub2video/frontend`. Activate with `deploy/update-107-frontend.sh`.
+- Build into a gitignored `.tmp_*` directory, upload the archive and script to a new `/opt/sub2video/releases/<name>/` directory, normalize permissions on the server, then activate and check the served `index.html` SHA-256.
+- Skip this when the change is docs-only, a local experiment, or the user said not to deploy.
+- Do not `git push` unless the user asks. Commit only when the user asks.

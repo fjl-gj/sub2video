@@ -1,0 +1,78 @@
+export type InputType = 'text' | 'first_last' | 'multi_image' | 'unsupported'
+export type Catalog = {
+  modes: Array<{
+    id: string
+    inputType: InputType
+    name: string
+    description: string
+    enabled: boolean
+  }>
+  carriers: Array<{ id: string; name: string }>
+  models: Array<{
+    id: string
+    carrierId: string
+    name: string
+    description: string
+    inputTypes: string[]
+  }>
+}
+export type Options = {
+  durations: number[]
+  resolutions: string[]
+  aspectRatios: string[]
+  supportsGeneratedAudio: boolean
+  minImages: number
+  maxImages: number
+  defaultDuration: number
+  defaultResolution: string
+}
+export type Estimate = {
+  available: boolean
+  selection: {
+    carrier: { id: string; name: string }
+    model: { id: string; name: string }
+  }
+  billing: { estimatedTotal: number; pricePerSecond: number; currency: string }
+}
+export type Source = { type: 'upload' | 'asset'; id: string }
+export type AssetSource = { type: 'asset'; id: string; name: string; url: string; projectId?: string }
+export type UploadedSource = { type: 'upload'; id: string; name: string; url: string }
+export type DraftImage = File | AssetSource | UploadedSource | null
+export type TaskPayload = {
+  modeId: string
+  modelId?: string
+  durationSec: number
+  resolution: string
+  aspectRatio: string
+  generateAudio: boolean
+  title: string
+  prompt: string
+  sourceMeta?: {
+    first?: Source
+    last?: Source
+    refs?: Source[]
+    audio?: Source
+  }
+}
+export type Draft = {
+  modeId: string
+  modelId: string
+  prompt: string
+  duration: number
+  resolution: string
+  ratio: string
+  generateAudio: boolean
+  images: DraftImage[]
+  audio: DraftImage
+}
+export const emptyDraft: Draft = {
+  modeId: '',
+  modelId: '',
+  prompt: '',
+  duration: 0,
+  resolution: '',
+  ratio: '',
+  generateAudio: false,
+  images: [],
+  audio: null,
+}

@@ -1,11 +1,76 @@
 package store
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestU30CatalogSeedPreservesExistingSupplyIntegration(t *testing.T) {
+	env := openIntegrationStore(t)
+	var resolutionsRaw, aspectsRaw []byte
+	var minDuration, maxDuration, minImages, maxImages int
+	var audio bool
+	if err := env.pool.QueryRow(env.ctx, `
+SELECT min_duration_sec, max_duration_sec, resolutions, aspect_ratios,
+       min_images, max_images, supports_generated_audio
+FROM supplier_executions
+WHERE public_id='exec_off_h3_multi_zm_u30' AND workflow_code='minimax_h3_zm_u30'`).Scan(
+		&minDuration, &maxDuration, &resolutionsRaw, &aspectsRaw, &minImages, &maxImages, &audio,
+	); err != nil {
+		t.Fatalf("read U30 execution: %v", err)
+	}
+	var resolutions, aspects []string
+	if err := json.Unmarshal(resolutionsRaw, &resolutions); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(aspectsRaw, &aspects); err != nil {
+		t.Fatal(err)
+	}
+	if minDuration != 1 || maxDuration != 15 || minImages != 1 || maxImages != 9 || !audio ||
+		!slices.Equal(resolutions, []string{"480P", "768P", "960P"}) || !slices.Equal(aspects, []string{"16:9", "9:16"}) {
+		t.Fatalf("U30 capabilities do not match the verified workflow: duration=%d..%d images=%d..%d audio=%t resolutions=%v aspects=%v", minDuration, maxDuration, minImages, maxImages, audio, resolutions, aspects)
+	}
+	var preserved, costs int
+	if err := env.pool.QueryRow(env.ctx, `
+SELECT COUNT(DISTINCT workflow_code) FROM supplier_executions
+WHERE workflow_code IN ('minimax_h3_zm_u24','minimax_h3_zm_u08','minimax_h3_lightx2v','minimax_h3_lightx2v_no_pic')`).Scan(&preserved); err != nil {
+		t.Fatal(err)
+	}
+	if preserved != 4 {
+		t.Fatalf("registering U30 must preserve existing supply: workflows=%d", preserved)
+	}
+	if err := env.pool.QueryRow(env.ctx, `
+SELECT COUNT(*) FROM supplier_cost_rules cost
+JOIN supplier_executions execution ON execution.id=cost.execution_id
+WHERE execution.public_id='exec_off_h3_multi_zm_u30'`).Scan(&costs); err != nil {
+		t.Fatal(err)
+	}
+	if costs != 0 {
+		t.Fatalf("U30 registration must not invent unverified prices: costs=%d", costs)
+	}
+	if _, err := env.pool.Exec(env.ctx, `
+UPDATE supplier_executions SET parameter_mapping='{"seed":123456}'::jsonb, enabled=FALSE
+WHERE public_id='exec_off_h3_multi_zm_u30'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.store.SeedCreationCatalog(env.ctx); err != nil {
+		t.Fatal(err)
+	}
+	var disabled bool
+	var seed int64
+	if err := env.pool.QueryRow(env.ctx, `
+SELECT NOT enabled, (parameter_mapping->>'seed')::bigint
+FROM supplier_executions WHERE public_id='exec_off_h3_multi_zm_u30'`).Scan(&disabled, &seed); err != nil {
+		t.Fatal(err)
+	}
+	if !disabled || seed != 123456 {
+		t.Fatalf("repeated seeding must preserve administrator U30 setup: disabled=%t seed=%d", disabled, seed)
+	}
+}
 
 func testCatalogIDs(t *testing.T, env *integrationStore) (textMode, firstLastMode, multiMode, modelID string) {
 	t.Helper()

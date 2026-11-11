@@ -457,37 +457,31 @@ WHERE public_id=$2 AND user_id=$3 AND trashed_at IS NULL`, string(raw), publicID
 }
 
 func (s *Store) AddProjectFile(ctx context.Context, userID int64, publicID string, path []string, item FsItem) (*Project, *FsItem, error) {
-	p, err := s.GetProject(ctx, userID, publicID)
-	if err != nil {
+	if err := validateFolderPath(path); err != nil {
 		return nil, nil, err
 	}
-	if p.Trashed {
-		return nil, nil, errors.New("回收站作品不可上传")
-	}
-	next, err := putFileInPath(p.Folders, path, item)
-	if err != nil {
-		return nil, nil, err
-	}
-	if err := s.SaveProjectFolders(ctx, userID, publicID, next); err != nil {
-		return nil, nil, err
-	}
-	p, err = s.GetProject(ctx, userID, publicID)
+	p, err := s.mutateProjectFolders(ctx, userID, publicID, func(p *Project) error {
+		next, err := putFileInPath(p.Folders, path, item)
+		if err == nil {
+			p.Folders = next
+		}
+		return err
+	})
 	return p, &item, err
 }
 
 func (s *Store) DeleteProjectFile(ctx context.Context, userID int64, publicID, fileID string) (*FsItem, error) {
-	p, err := s.GetProject(ctx, userID, publicID)
+	var removed *FsItem
+	_, err := s.mutateProjectFolders(ctx, userID, publicID, func(p *Project) error {
+		next, item, ok := removeFileFromFolders(p.Folders, fileID)
+		if !ok {
+			return ErrNotFound
+		}
+		p.Folders = next
+		removed = item
+		return nil
+	})
 	if err != nil {
-		return nil, err
-	}
-	if p.Trashed {
-		return nil, errors.New("回收站作品不可删除文件")
-	}
-	next, removed, ok := removeFileFromFolders(p.Folders, fileID)
-	if !ok {
-		return nil, ErrNotFound
-	}
-	if err := s.SaveProjectFolders(ctx, userID, publicID, next); err != nil {
 		return nil, err
 	}
 	if removed.StoragePath != "" {

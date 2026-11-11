@@ -1,13 +1,14 @@
 ---
-description: Sub2Video frontend architecture and routing
-globs: ["frontend/src/**/*.vue", "frontend/src/**/*.ts"]
+description: Active Sub2Video React frontend architecture
+globs: ["frontend-react/src/**/*.tsx", "frontend-react/src/**/*.ts"]
 alwaysApply: true
 ---
 
-- Use Vue 3 Composition API and TypeScript.
+- Use React, TypeScript, TanStack Router/Query, Tailwind 4 and shadcn-admin/Radix.
+- Keep frontend/ as retained Vue source; preserve collaborator changes.
 - Keep client and admin in separate layouts and route namespaces.
-- Keep API access in `src/api`, state in `src/stores`, and domain types in
-  `src/entities`.
+- Keep authenticated API access and session fences in src/lib. Domain behavior
+  and types belong in src/features. Reuse the existing Gin contracts.
 - Keep mock data deterministic and isolated under `src/data` (move to `src/mocks` when the mock layer grows beyond the prototype).
 - Do not put provider keys, OSS credentials, or payment secrets in the client.
 - Prefer small feature components over page-local duplicated markup.

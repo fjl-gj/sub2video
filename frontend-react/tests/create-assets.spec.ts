@@ -1,0 +1,117 @@
+import { expect, test } from '@playwright/test'
+import { fixtureTask, mockApi } from './fixtures'
+
+const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6sV0AAAAASUVORK5CYII=', 'base64')
+
+test('asset selection previews owned content and submits its existing ID without uploading again', async ({ page }) => {
+  await mockApi(page)
+  let uploads = 0
+  let writes = 0
+  await page.route('**/api/v1/client/uploads', route => { uploads++; return route.fulfill({ status: 500 }) })
+  await page.route('**/api/v1/client/projects/prj_1/assets**', route => route.fulfill({ json: { items: [{ id: 'ast_owned', name: '已收藏的参考图.png', type: 'image', url: '/api/v1/client/projects/prj_1/files/ast_owned' }] } }))
+  await page.route('**/api/v1/client/projects/prj_1/files/ast_owned', route => {
+    expect(route.request().headers().authorization).toBe('Bearer fixture-access')
+    return route.fulfill({ contentType: 'image/png', body: image })
+  })
+  await page.route(/\/api\/v1\/client\/tasks$/, route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    writes++
+    expect(route.request().postDataJSON().sourceMeta).toEqual({ refs: [{ type: 'asset', id: 'ast_owned' }] })
+    return route.fulfill({ status: 201, json: { task: { id: 'tsk_1' } } })
+  })
+  await page.goto('/app/create')
+  await page.getByRole('tab', { name: '多图参考' }).click()
+  await page.getByLabel('添加参考图', { exact: true }).setInputFiles({ name: 'invalid.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') })
+  await expect(page.getByRole('alert')).toContainText('12 MB')
+  const materials = page.getByRole('button', { name: '管理参考图片', exact: true })
+  await materials.click()
+  await page.getByRole('button', { name: '从资产选择' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(page.getByRole('dialog')).toContainText('从资产中选择')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(materials).toBeFocused()
+  await materials.click()
+  await page.getByRole('button', { name: '从资产选择' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(1)
+  await expect(page.getByRole('dialog')).toContainText('从资产中选择')
+  await page.getByRole('button', { name: '已收藏的参考图.png' }).click()
+  await expect(page.getByRole('img', { name: '已收藏的参考图.png' })).toBeVisible()
+  await expect(materials).toBeFocused()
+  await expect(page.getByRole('alert').filter({ hasText: '12 MB' })).toHaveCount(0)
+  await page.getByLabel('画面描述', { exact: true }).fill('使用已有参考素材的镜头')
+  await page.getByRole('button', { name: '预估费用', exact: true }).click()
+  expect(writes).toBe(0)
+  await page.getByRole('button', { name: '生成视频', exact: true }).click()
+  await page.getByRole('button', { name: '确认并生成' }).click()
+  await expect(page).toHaveURL(/\/app\/tasks\/tsk_1$/)
+  expect(uploads).toBe(0)
+  expect(writes).toBe(1)
+})
+
+test('a malformed image upload cannot reach task creation or retain an invalid pending request', async ({ page }) => {
+  await mockApi(page)
+  let writes = 0
+  await page.route('**/api/v1/client/uploads', route => route.fulfill({ status: 201, json: {} }))
+  await page.route(/\/api\/v1\/client\/tasks$/, route => { if (route.request().method() === 'POST') writes++; return route.fallback() })
+  await page.goto('/app/create')
+  await page.getByRole('tab', { name: '多图参考' }).click()
+  await page.getByLabel('添加参考图').setInputFiles({ name: 'owned.png', mimeType: 'image/png', buffer: image })
+  await page.getByLabel('画面描述', { exact: true }).fill('无效上传不能进入扣费提交')
+  await page.getByRole('button', { name: '预估费用', exact: true }).click()
+  await page.getByRole('button', { name: '生成视频', exact: true }).click()
+  await page.getByRole('button', { name: '确认并生成' }).click()
+  await expect(page.getByRole('alert')).toContainText('图片上传未返回有效编号')
+  expect(writes).toBe(0)
+  await expect(page.getByText('有一笔提交需要核对')).toHaveCount(0)
+})
+
+test('reconfiguration requires explicit draft replacement and restores references without creating a task', async ({ page }) => {
+  await mockApi(page)
+  let writes = 0
+  await page.route('**/api/v1/client/tasks/tsk_original', route => route.fulfill({ json: { ...fixtureTask, id: 'tsk_original', mode: '首尾帧', modeId: 'mode_first_last', prompt: '原镜头的画面描述', durationSec: 5, resolution: '480p', aspectRatio: '9:16', sourceMeta: { first: { type: 'asset', id: 'ast_first' }, last: { type: 'upload', id: 'upl_last' } } } }))
+  await page.route('**/api/v1/client/assets/ast_first', route => route.fulfill({ contentType: 'image/png', body: image }))
+  await page.route('**/api/v1/client/uploads/upl_last', route => route.fulfill({ contentType: 'image/png', body: image }))
+  await page.route(/\/api\/v1\/client\/tasks$/, route => { if (route.request().method() === 'POST') writes++; return route.fallback() })
+  await page.goto('/app/create')
+  await page.getByLabel('画面描述', { exact: true }).fill('保留中的草稿')
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('s2v.react-draft-revision.usr_fixture'))).toBeTruthy()
+  await page.goto('/app/create?fromTask=tsk_original')
+  await expect(page.getByRole('dialog')).toContainText('应用后会替换当前草稿')
+  await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('保留中的草稿')
+  await page.getByRole('button', { name: '应用原参数' }).click()
+  await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('原镜头的画面描述')
+  await page.getByRole('button', { name: '创作偏好', exact: true }).click()
+  await expect(page.getByRole('combobox', { name: '时长', exact: true })).toContainText('5 秒')
+  await expect(page.getByRole('combobox', { name: '分辨率', exact: true })).toContainText('480P')
+  await page.getByRole('button', { name: '收起创作偏好', exact: true }).click()
+  await expect(page.getByRole('img', { name: '原首帧' })).toBeVisible()
+  await expect(page.getByRole('img', { name: '原尾帧' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeDisabled()
+  expect(writes).toBe(0)
+})
+
+test('reconfigured asset audio retains its source type and is never uploaded as a different reference', async ({ page }) => {
+  await mockApi(page)
+  let uploads = 0
+  let writes = 0
+  await page.route('**/api/v1/client/tasks/tsk_audio_original', route => route.fulfill({ json: { ...fixtureTask, id: 'tsk_audio_original', mode: '多图参考', modeId: 'mode_multi', prompt: '使用原图片和原参考音频', durationSec: 5, resolution: '480p', aspectRatio: '16:9', generateAudio: true, sourceMeta: { refs: [{ type: 'asset', id: 'ast_image' }], audio: { type: 'asset', id: 'ast_audio' } } } }))
+  await page.route('**/api/v1/client/assets/ast_image', route => route.fulfill({ contentType: 'image/png', body: image }))
+  await page.route('**/api/v1/client/uploads**', route => { uploads++; return route.fulfill({ status: 500 }) })
+  await page.route(/\/api\/v1\/client\/tasks$/, route => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    writes++
+    expect(route.request().postDataJSON().sourceMeta).toEqual({ refs: [{ type: 'asset', id: 'ast_image' }], audio: { type: 'asset', id: 'ast_audio' } })
+    return route.fulfill({ status: 201, json: { task: { id: 'tsk_1' } } })
+  })
+  await page.goto('/app/create?fromTask=tsk_audio_original')
+  await page.getByRole('button', { name: '应用原参数' }).click()
+  await expect(page.getByText('原参考音频', { exact: true })).toBeVisible()
+  expect(writes).toBe(0)
+  await page.getByRole('button', { name: '预估费用', exact: true }).click()
+  await page.getByRole('button', { name: '生成视频', exact: true }).click()
+  await page.getByRole('button', { name: '确认并生成' }).click()
+  await expect(page).toHaveURL(/\/app\/tasks\/tsk_1$/)
+  expect(uploads).toBe(0)
+  expect(writes).toBe(1)
+})
