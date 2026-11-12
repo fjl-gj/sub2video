@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { emptyDraft, type Draft } from './types'
+import { removeEmptyPictureTriggers } from '@/lib/prompt-mentions'
 
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -13,7 +14,8 @@ function database(): Promise<IDBDatabase> {
 type DraftRow = { draft: Draft; revision: string }
 function row(value: DraftRow | Draft | undefined): DraftRow {
   if (!value) return { draft: emptyDraft, revision: '' }
-  return 'draft' in value ? value : { draft: value, revision: '' }
+  const restored = 'draft' in value ? value : { draft: value, revision: '' }
+  return { ...restored, draft: { ...restored.draft, prompt: removeEmptyPictureTriggers(restored.draft.prompt || '') } }
 }
 async function readDraft(userId: string): Promise<DraftRow> {
   const db = await database()

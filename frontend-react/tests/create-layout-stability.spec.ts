@@ -16,7 +16,8 @@ async function geometry(page: Page) {
   })
 }
 
-test('creation keeps a compact prompt and full-width templates without a recent task column', async ({ page }) => {
+test('creation gives the prompt breathing room and separates full-width templates without a recent task column', async ({ page }, testInfo) => {
+  if (testInfo.project.name === 'desktop') await page.setViewportSize({ width: 1920, height: 1080 })
   await mockApi(page)
   await page.goto('/app/create')
   await expect(page.getByRole('button', { name: '创作偏好', exact: true })).toContainText('6 秒')
@@ -24,10 +25,15 @@ test('creation keeps a compact prompt and full-width templates without a recent 
   const content = await page.locator('.creation-page').boundingBox()
   const templates = await page.locator('.prompt-templates').boundingBox()
   expect(composer!.width).toBeCloseTo(content!.width, 0)
-  expect(content!.width).toBeLessThanOrEqual(1120)
-  expect(await page.locator('#prompt').evaluate(element => element.getBoundingClientRect().height)).toBeLessThanOrEqual(128)
+  expect(content!.width).toBeLessThanOrEqual(1280)
+  if (testInfo.project.name === 'desktop') expect(content!.width).toBe(1280)
+  const prompt = await page.locator('#prompt').boundingBox()
+  expect(prompt!.height).toBe(testInfo.project.name === 'mobile' ? 96 : 128)
+  const modes = await page.getByRole('tablist', { name: '创作模式', exact: true }).boundingBox()
+  expect(modes!.y - prompt!.y - prompt!.height).toBeGreaterThanOrEqual(16)
   expect(templates!.width).toBeCloseTo(content!.width, 0)
-  expect(templates!.y).toBeGreaterThanOrEqual(composer!.y + composer!.height)
+  expect(templates!.y - composer!.y - composer!.height).toBeGreaterThanOrEqual(testInfo.project.name === 'mobile' ? 32 : 48)
+  expect((await page.locator('.prompt-template-cover').first().boundingBox())!.width).toBeLessThanOrEqual(288)
   await expect(page.getByRole('heading', { name: '最近任务', exact: true })).not.toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

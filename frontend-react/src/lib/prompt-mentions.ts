@@ -1,5 +1,9 @@
 const pictures = /@图片([1-9]\d*)/g
 
+export function removeEmptyPictureTriggers(prompt: string) {
+  return prompt.split('\n').filter(line => line.trim() !== '@').join('\n')
+}
+
 export function removePictureMention(prompt: string, index: number, compact = true) {
   const removed = index + 1
   return prompt.replace(pictures, (token, number: string) => {

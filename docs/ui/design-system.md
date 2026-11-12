@@ -55,6 +55,11 @@ baseline and do not override this revision.
   reference input beside the composer instead of leaving an unexplained disabled
   generate action. On phones, explicit composer/reference changes may reframe
   media into the resized stage; background task updates never reframe it.
+  On short phones, bound the expanded composer to the viewport: keep its heading
+  and generation actions visible, and scroll only its input/reference/parameter
+  region when needed. Hide canvas floating tools while composing on these short
+  screens and restore them when the composer collapses; do not let them overlap
+  the input panel or clip the generation action behind the workspace.
 - Typography uses the reference's checked default **Geist**, self-hosted from
   the official distribution, with system sans-serif fallback for Chinese. No
   runtime font CDN. Font provenance and OFL are in public/fonts/geist-v1/.
@@ -82,13 +87,19 @@ baseline and do not override this revision.
   upload/reference tools and mode tabs, a model/output-preferences popover,
   and an explicit price/submit footer, three actual catalog modes, real parameters,
   explicit estimation and final confirmation. Upload only after confirmation.
-  The video composer and templates share a compact 1120px maximum axis. The prompt
-  is a 64px borderless, non-resizable preview that opens a buffered modal editor;
+  The video composer and templates share a 1280px maximum axis. Use 24px card
+  padding, 16px before the toolbar and 48px between composer and templates (32px
+  on phones). Template cards remain at most 288px wide. The prompt is a 128px
+  desktop / 96px phone borderless, non-resizable preview opening a wider buffered modal editor;
   cancel preserves the saved prompt and applying returns focus without scrolling.
   AI-Image uses the same prompt editor. Mode tabs precede the attachment tools so
   changing attachments does not move the tabs. The @ control references already
   attached pictures and inserts @图片N at the prompt cursor; it never opens an asset
-  picker. Removed references become invalid markers and block submission until fixed.
+  picker. With no pictures, keep this toolbar action available and show an explicit
+  add-picture action. Do not insert a bare @ or duplicate the toolbar action inside
+  the editor footer. Legacy standalone @ lines are empty triggers and are removed
+  when restoring video drafts or applying an edit; normal text, email and real
+  picture references remain intact. Removed references become invalid markers and block submission until fixed.
   Templates occupy their own row below the composer; recent tasks are omitted here.
   Template category,
   navigation and card interactions must not move their boxes or scroll the
@@ -97,6 +108,12 @@ baseline and do not override this revision.
   navigation/header mounted and confines its loading state to the content area.
   Same-portal internal links use client routing. Cross-portal document navigation
   remains intentional to preserve independent authentication contexts.
+- Video model changes retain parameter values, control opacity, DOM and popover
+  geometry while the new options load. Keep the last displayed settings for error
+  recovery; a late response from another model must not become the displayed fallback.
+  Parameter controls are temporarily read-only without fading the whole group.
+  Quote and submit require the current model's successful options, never placeholder
+  values; new legal defaults appear together when that response arrives.
 - Client tasks keep title, type, status and search controls fixed below the shell
   header. A named, focusable results region owns vertical scrolling, including
   pagination; the surrounding workspace does not add a second scrollbar. Cards use

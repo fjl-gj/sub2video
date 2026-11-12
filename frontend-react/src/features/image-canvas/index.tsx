@@ -3,7 +3,7 @@ import axios from 'axios'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { Background, BackgroundVariant, ReactFlow, ReactFlowProvider, useReactFlow, type NodeChange } from '@xyflow/react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Check, ChevronDown, Copy, Download, Expand, FileImage, FolderOpen, FolderPlus, Hand, ImagePlus, Loader2, Maximize2, MousePointer2, Plus, Redo2, RefreshCw, Save, SlidersHorizontal, Trash2, Type, Undo2, Upload, Video, X, ZoomIn, ZoomOut } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, AtSign, Check, ChevronDown, Copy, Download, Expand, FileImage, FolderOpen, FolderPlus, Hand, ImagePlus, Loader2, Maximize2, MousePointer2, Plus, Redo2, RefreshCw, Save, SlidersHorizontal, Trash2, Type, Undo2, Upload, Video, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errorMessage } from '@/lib/api'
 import { getAuthSession } from '@/lib/auth-session'
@@ -12,7 +12,7 @@ import { PageError } from '@/components/page-shell'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { PromptEditor } from '@/components/ui/prompt-editor'
+import { PromptEditor, type PromptEditorHandle } from '@/components/ui/prompt-editor'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -127,6 +127,7 @@ function CanvasEditor({ projectId, initial, projectControls, fromTask, fromAsset
   const [uploading, setUploading] = useState(false)
   const [restoreDismissed, setRestoreDismissed] = useState('')
   const [importDismissed, setImportDismissed] = useState('')
+  const promptRef = useRef<PromptEditorHandle>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const quoteSequence = useRef(0)
   const pendingKey = `${auth.user?.id || ''}:${projectId}`
@@ -391,10 +392,15 @@ function CanvasEditor({ projectId, initial, projectControls, fromTask, fromAsset
     </div>
     <div className="image-canvas-composer" data-expanded={composerExpanded}>
       <div className="image-canvas-composer-heading"><span>图片创作</span><Button variant="ghost" size="icon-sm" aria-label={composerExpanded ? '收起图片创作栏' : '展开图片创作栏'} onClick={() => setComposerExpanded(value => !value)}>{composerExpanded ? <X /> : <SlidersHorizontal />}</Button></div>
-      {composerExpanded && <><div className="image-canvas-prompt"><PromptEditor id="image-prompt" label="图片描述" value={draft.prompt} onChange={prompt => document.setDraft({ prompt })} disabled={locked} maxLength={4000} mentions={references.map((reference, index) => ({ id: `${reference.type}:${reference.id}`, label: `图片 ${index + 1}`, text: `@图片${index + 1}` }))} /></div>
+      {composerExpanded && <><div className="image-canvas-composer-content scroll-surface" role="region" aria-label="图片创作输入" tabIndex={0}><div className="image-canvas-prompt"><PromptEditor ref={promptRef} id="image-prompt" label="图片描述" value={draft.prompt} onChange={prompt => document.setDraft({ prompt })} disabled={locked} maxLength={4000} onAddReference={() => chooseUpload('reference')} mentions={references.map((reference, index) => ({ id: `${reference.type}:${reference.id}`, label: `图片 ${index + 1}`, text: `@图片${index + 1}` }))} /></div>
         {!!references.length && <div className="image-canvas-references" aria-label="参考图片">{references.map((reference, index) => <div className="image-canvas-reference" key={`${reference.type}:${reference.id}`}><AssetImage path={reference.type === 'asset' ? imageSourcePath(reference.id) : `/client/uploads/${encodeURIComponent(reference.id)}`} name={`参考图片 ${index + 1}`} /><Button variant="secondary" size="icon-sm" aria-label={`移除参考图片 ${index + 1}`} disabled={locked} onClick={() => document.setDraft({ prompt: removePictureMention(draft.prompt, index), sourceMeta: { refs: references.filter((_item, at) => at !== index) } })}><X /></Button></div>)}</div>}
+        {!!references.length && model && !model.supportsReference && <div className="image-canvas-choice-message" role="status"><span>当前模型仅支持文生图</span><Button variant="ghost" size="sm" disabled={locked} onClick={() => document.setDraft({ prompt: invalidatePictureMentions(draft.prompt), sourceMeta: { refs: [] } })}>清空参考图</Button></div>}
+        {mentionError && <p className="image-canvas-error" role="alert">{mentionError}</p>}
+        {model && !pricedSelection && <p className="image-canvas-composer-message" role="status">原尺寸或画质未开放，请重新选择图片参数。</p>}
+        {(!catalog.data?.available && !catalog.isPending || estimateError) && <p className="image-canvas-composer-message" role={estimateError ? 'alert' : undefined}>{estimateError || catalog.data?.reason || '图片模型尚未开放，请联系管理员配置。'}</p>}
         <div className="image-canvas-composer-controls">
           <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" aria-label="添加参考图片" disabled={locked || references.length >= (catalog.data?.maxReferences || 4)}><ImagePlus />参考图<ChevronDown /></Button></DropdownMenuTrigger><DropdownMenuContent align="start"><DropdownMenuItem onSelect={() => chooseUpload('reference')}><Upload />上传参考图</DropdownMenuItem><DropdownMenuItem onSelect={() => { setAssetPurpose('reference'); setAssetPicker(true) }}><FolderOpen />从资产选择</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
+          <Button type="button" variant="ghost" size="icon" aria-label="插入图片引用" disabled={locked} onClick={() => promptRef.current?.insertMention()}><AtSign /></Button>
           <div className="image-canvas-model-field">
             <Label htmlFor="image-model" className="sr-only">图片模型</Label>
             <Select value={model?.id || ''} onValueChange={modelId => { const choice = catalog.data?.models.find(item => item.id === modelId); const first = choice?.prices.find(price => price.pricePerImage > 0); document.setDraft({ modelId, size: first?.size || '', quality: first?.quality || '' }) }} disabled={locked || !catalog.data?.models.length}>
@@ -403,12 +409,10 @@ function CanvasEditor({ projectId, initial, projectControls, fromTask, fromAsset
             </Select>
           </div>
           <Button variant="secondary" onClick={() => setParameters(true)} disabled={locked || !model}><SlidersHorizontal /><span>{size ? size.replace('x', ' × ') : '尺寸'} · {qualityName[quality] || quality || '画质'}</span></Button>
-          <div className="image-canvas-composer-actions"><Button variant="outline" disabled={!canGenerate || estimating} onClick={() => { void estimatePrice() }}>{estimating ? <Loader2 className="animate-spin" /> : <RefreshCw />}预估费用</Button><Button disabled={!canGenerate || !hasQuote} onClick={() => setConfirm(true)}>{hasQuote ? `¥${Number(estimate!.billing.estimatedTotal).toFixed(2)} · 生成` : '生成图片'}<ArrowRight /></Button></div>
+
         </div>
-        {!!references.length && model && !model.supportsReference && <div className="image-canvas-choice-message" role="status"><span>当前模型仅支持文生图</span><Button variant="ghost" size="sm" disabled={locked} onClick={() => document.setDraft({ prompt: invalidatePictureMentions(draft.prompt), sourceMeta: { refs: [] } })}>清空参考图</Button></div>}
-        {mentionError && <p className="image-canvas-error" role="alert">{mentionError}</p>}
-        {model && !pricedSelection && <p className="image-canvas-composer-message" role="status">原尺寸或画质未开放，请重新选择图片参数。</p>}
-        {(!catalog.data?.available && !catalog.isPending || estimateError) && <p className="image-canvas-composer-message" role={estimateError ? 'alert' : undefined}>{estimateError || catalog.data?.reason || '图片模型尚未开放，请联系管理员配置。'}</p>}
+      </div>
+          <div className="image-canvas-composer-actions"><Button variant="outline" disabled={!canGenerate || estimating} onClick={() => { void estimatePrice() }}>{estimating ? <Loader2 className="animate-spin" /> : <RefreshCw />}预估费用</Button><Button disabled={!canGenerate || !hasQuote} onClick={() => setConfirm(true)}>{hasQuote ? `¥${Number(estimate!.billing.estimatedTotal).toFixed(2)} · 生成` : '生成图片'}<ArrowRight /></Button></div>
       </>}
     </div>
     <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseFile} className="sr-only" aria-label={uploadPurpose === 'reference' ? '选择参考图片文件' : '选择画布图片文件'} />

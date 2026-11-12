@@ -40,7 +40,13 @@
 .image-canvas-empty > svg { width: 2rem; height: 2rem; }
 .image-canvas-composer { width: calc(100% - 3rem); max-width: 60rem; flex-shrink: 0; margin: 1rem auto; padding: .5rem 1rem 1rem; border: 1px solid var(--border); border-radius: 1.5rem; background: var(--card); box-shadow: var(--shadow-float); }
 .image-canvas-composer[data-expanded='false'] { padding-bottom: .5rem; }
+.image-canvas-composer[data-expanded='true'] { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .5rem; }
 .image-canvas-composer-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 500; }
+.image-canvas-composer-heading { grid-column: 1 / -1; }
+.image-canvas-composer-content { display: contents; min-width: 0; }
+.image-canvas-composer-content > :not(.image-canvas-composer-controls) { grid-column: 1 / -1; }
+.image-canvas-composer-controls { grid-column: 1; }
+.image-canvas-composer-actions { grid-column: 2; align-self: end; }
 .image-canvas-prompt { padding-block: .25rem; }
 .image-canvas-composer-controls { display: flex; min-width: 0; flex-wrap: wrap; align-items: flex-end; gap: .5rem; padding-top: .5rem; }
 .image-canvas-model-field { display: grid; gap: .25rem; flex: 1; min-width: 10rem; max-width: 18rem; }
@@ -104,8 +110,14 @@
   .image-canvas-selection-tools { top: .5rem; left: 4.5rem; right: .5rem; width: auto; max-width: none; transform: none; gap: 0; }
   .image-canvas-selection-tools > span { display: none; }
   .image-canvas-composer { width: calc(100% - 2rem); margin: .5rem auto; padding-inline: .75rem; border-radius: 1rem; }
+  .image-canvas-composer[data-expanded='true'] { display: flex; flex-direction: column; max-height: min(36rem, calc(100dvh - 17rem)); }
+  .image-canvas-composer-heading, .image-canvas-composer-actions { flex-shrink: 0; }
+  .image-canvas-composer-content { display: block; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
   .image-canvas-composer-controls > [data-slot='button']:has(> span) { width: 100%; justify-content: space-between; }
   .image-canvas-composer-actions { display: grid; grid-template-columns: 1fr 1.25fr; width: 100%; margin-left: 0; }
   .image-canvas-model-field { max-width: none; }
+}
+@media (max-width: 47.99rem) and (max-height: 39.99rem) {
+  .image-canvas:has(.image-canvas-composer[data-expanded='true']) :is(.image-canvas-tools, .image-canvas-view-tools, .image-canvas-selection-tools) { visibility: hidden; pointer-events: none; }
 }
 @media (prefers-reduced-motion: reduce) { .image-canvas-node { transition: none; } }

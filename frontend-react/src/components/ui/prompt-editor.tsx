@@ -1,5 +1,6 @@
 import { forwardRef, useImperativeHandle, useRef, useState, type KeyboardEvent } from 'react'
-import { AtSign, Maximize2 } from 'lucide-react'
+import { ImagePlus, Maximize2 } from 'lucide-react'
+import { removeEmptyPictureTriggers } from '@/lib/prompt-mentions'
 import { Button } from './button'
 import { Label } from './label'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from './dialog'
@@ -17,9 +18,10 @@ type Props = {
   placeholder?: string
   mentions?: PromptMention[]
   onDropFile?: (file: File) => void
+  onAddReference?: () => void
 }
 
-export const PromptEditor = forwardRef<PromptEditorHandle, Props>(function PromptEditor({ id, label, value, onChange, disabled = false, maxLength = 4000, placeholder = '描述想生成的画面…', mentions = [], onDropFile }, ref) {
+export const PromptEditor = forwardRef<PromptEditorHandle, Props>(function PromptEditor({ id, label, value, onChange, disabled = false, maxLength = 4000, placeholder = '描述想生成的画面…', mentions = [], onDropFile, onAddReference }, ref) {
   const [open, setOpen] = useState(false)
   const [buffer, setBuffer] = useState('')
   const [mentionRange, setMentionRange] = useState<{ start: number; end: number } | null>(null)
@@ -39,7 +41,7 @@ export const PromptEditor = forwardRef<PromptEditorHandle, Props>(function Promp
     })
   }
   function show(insert = false) {
-    if (disabled || insert && !mentions.length) return
+    if (disabled) return
     const text = open ? buffer : value
     const start = Math.min(open ? textarea.current?.selectionStart ?? caret.current.start : caret.current.start, text.length)
     const end = Math.min(open ? textarea.current?.selectionEnd ?? caret.current.end : caret.current.end, text.length)
@@ -48,8 +50,9 @@ export const PromptEditor = forwardRef<PromptEditorHandle, Props>(function Promp
     setError('')
     setOpen(true)
     setActiveMention(0)
-    setMentionRange(insert && mentions.length ? { start, end } : null)
-    focusEditor(start)
+    setMentionRange(insert ? { start, end } : null)
+    if (open) focusEditor(start)
+    else focusPosition.current = start
   }
   useImperativeHandle(ref, () => ({ open: () => show(), insertMention: () => show(true) }))
 
@@ -64,7 +67,7 @@ export const PromptEditor = forwardRef<PromptEditorHandle, Props>(function Promp
   }
   function apply() {
     if (disabled) return
-    onChange(buffer)
+    onChange(removeEmptyPictureTriggers(buffer))
     caret.current = { start: textarea.current?.selectionStart ?? buffer.length, end: textarea.current?.selectionEnd ?? buffer.length }
     setOpen(false)
     setMentionRange(null)
@@ -72,7 +75,7 @@ export const PromptEditor = forwardRef<PromptEditorHandle, Props>(function Promp
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.nativeEvent.isComposing) return
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); apply(); return }
-    if (!mentionRange) return
+    if (!mentionRange || !mentions.length) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       setActiveMention(current => (current + (event.key === 'ArrowDown' ? 1 : mentions.length - 1)) % mentions.length)
@@ -86,13 +89,14 @@ export const PromptEditor = forwardRef<PromptEditorHandle, Props>(function Promp
     <div className="prompt-editor-heading"><Label htmlFor={id}>{label}</Label><Button type="button" variant="ghost" size="icon-sm" aria-label={`展开编辑${label}`} disabled={disabled} onClick={() => show()}><Maximize2 /></Button></div>
     <textarea ref={preview} id={id} className="prompt-editor-preview" value={value} readOnly disabled={disabled} placeholder={placeholder} aria-haspopup="dialog" onClick={() => show()} onSelect={event => { caret.current = { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd } }} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); show() } }} onDragOver={event => { if (onDropFile && !disabled) event.preventDefault() }} onDrop={event => { if (!onDropFile || disabled) return; event.preventDefault(); const file = event.dataTransfer.files[0]; if (file) onDropFile(file) }} />
     <Dialog open={open} onOpenChange={value => { setOpen(value); if (!value) setMentionRange(null) }}>
-      <DialogContent className="prompt-editor-dialog" aria-describedby={undefined} onOpenAutoFocus={event => { event.preventDefault(); focusEditor(focusPosition.current) }} onCloseAutoFocus={event => { event.preventDefault(); const target = returnFocus.current; if (target?.isConnected) target.focus({ preventScroll: true }); else preview.current?.focus({ preventScroll: true }) }}>
+      <DialogContent className="prompt-editor-dialog" aria-describedby={undefined} onOpenAutoFocus={event => { event.preventDefault(); textarea.current?.focus({ preventScroll: true }); textarea.current?.setSelectionRange(focusPosition.current, focusPosition.current) }} onCloseAutoFocus={event => { event.preventDefault(); const target = returnFocus.current; if (target?.isConnected) target.focus({ preventScroll: true }); else preview.current?.focus({ preventScroll: true }) }}>
         <DialogHeader><DialogTitle>编辑{label}</DialogTitle></DialogHeader>
         <Label className="sr-only" htmlFor={`${id}-editor`}>提示词内容</Label>
-        <textarea ref={textarea} id={`${id}-editor`} className="prompt-editor-input scroll-surface" value={buffer} maxLength={maxLength} disabled={disabled} onChange={event => { const next = event.target.value; const position = event.target.selectionStart; setBuffer(next); setError(''); caret.current = { start: position, end: event.target.selectionEnd }; if (next[position - 1] === '@' && mentions.length && !(event.nativeEvent as InputEvent).isComposing) { setMentionRange({ start: position - 1, end: position }); setActiveMention(0) } else setMentionRange(null) }} onSelect={event => { caret.current = { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd } }} onKeyDown={keyDown} aria-autocomplete="list" aria-controls={mentionRange ? `${id}-mentions` : undefined} aria-expanded={!!mentionRange} />
+        <textarea ref={textarea} id={`${id}-editor`} className="prompt-editor-input scroll-surface" value={buffer} maxLength={maxLength} disabled={disabled} onChange={event => { const next = event.target.value; const position = event.target.selectionStart; setBuffer(next); setError(''); if (next[position - 1] === '@' && mentions.length && !(event.nativeEvent as InputEvent).isComposing) { setMentionRange({ start: position - 1, end: position }); setActiveMention(0) } else setMentionRange(null) }} onKeyDown={keyDown} aria-autocomplete="list" aria-controls={mentionRange ? `${id}-mentions` : undefined} aria-expanded={!!mentionRange} />
         {mentionRange && <div id={`${id}-mentions`} className="prompt-editor-mentions" role="listbox" aria-label="已添加图片引用">{mentions.map((mention, index) => <button type="button" key={mention.id} role="option" aria-selected={index === activeMention} aria-label={`引用${mention.text}`} onPointerDown={event => event.preventDefault()} onClick={() => choose(mention)}>{mention.text}<span>{mention.label}</span></button>)}</div>}
+        {mentionRange && !mentions.length && <div className="prompt-editor-empty-reference">{onAddReference ? <Button type="button" variant="outline" disabled={disabled} onClick={onAddReference}><ImagePlus />添加参考图片</Button> : <p role="status">暂无已添加图片</p>}</div>}
         {error && <p role="alert" className="prompt-editor-error">{error}</p>}
-        <DialogFooter><Button type="button" variant="ghost" className="prompt-editor-mention-trigger" aria-label="插入图片引用" title={mentions.length ? '插入图片引用' : '请先添加参考图片'} disabled={disabled || !mentions.length} onClick={() => show(true)}><AtSign />引用图片</Button><Button type="button" variant="outline" onClick={() => setOpen(false)}>取消</Button><Button type="button" disabled={disabled} onClick={apply}>应用提示词</Button></DialogFooter>
+        <DialogFooter><Button type="button" variant="outline" onClick={() => setOpen(false)}>取消</Button><Button type="button" disabled={disabled} onClick={apply}>应用提示词</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>
