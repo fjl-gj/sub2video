@@ -90,8 +90,11 @@ baseline and do not override this revision.
   The video composer and templates share a 1280px maximum axis. Use 24px card
   padding, 16px before the toolbar and 48px between composer and templates (32px
   on phones). Template cards remain at most 288px wide. The prompt is a 128px
-  desktop / 96px phone borderless, non-resizable preview opening a wider buffered modal editor;
-  cancel preserves the saved prompt and applying returns focus without scrolling.
+  desktop / 96px phone borderless inline editor: clicking, typing, spaces and line
+  breaks stay in place. The upper-right expand button opens the wider buffered
+  modal editor; its textarea can be resized vertically within the viewport.
+  Keep the modal heading and actions fixed, with its input/reference body scrollable
+  when needed. Cancel preserves the inline prompt and applying returns focus without scrolling.
   AI-Image uses the same prompt editor. Mode tabs precede the attachment tools so
   changing attachments does not move the tabs. The @ control references already
   attached pictures and inserts @图片N at the prompt cursor; it never opens an asset

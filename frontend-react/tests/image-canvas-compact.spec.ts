@@ -61,14 +61,19 @@ async function selectReferenceUpload(page: Page) {
   return page.getByRole('dialog', { name: '上传参考图片', exact: true })
 }
 
-test('image prompt uses a compact read-only preview and commits dialog edits only on apply', async ({ page }) => {
+test('image prompt edits inline and commits expanded dialog edits only on apply', async ({ page }) => {
   const fixture = await mockCompactCanvas(page)
   await openCanvas(page)
-  await expect(page.getByLabel('图片描述', { exact: true })).toHaveAttribute('readonly', '')
+  const inline = page.getByLabel('图片描述', { exact: true })
+  await expect(inline).toBeEditable()
+  await inline.click()
+  await expect(page.getByRole('dialog', { name: '编辑图片描述', exact: true })).not.toBeVisible()
+  await inline.fill('原位输入的图片描述')
+  await expect.poll(() => fixture.getDocument().draft?.prompt).toBe('原位输入的图片描述')
   await page.getByRole('button', { name: '展开编辑图片描述', exact: true }).click()
   await page.getByRole('textbox', { name: '提示词内容', exact: true }).fill('取消的图片描述')
   await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()
-  expect(fixture.getDocument().draft?.prompt).toBe('柔和的自然光')
+  expect(fixture.getDocument().draft?.prompt).toBe('原位输入的图片描述')
   await fillPrompt(page, '图片描述', '保留并应用的图片描述')
   await expect.poll(() => fixture.getDocument().draft?.prompt).toBe('保留并应用的图片描述')
   expect(fixture.paid).toEqual([])
