@@ -103,6 +103,15 @@ baseline and do not override this revision.
   the editor footer. Legacy standalone @ lines are empty triggers and are removed
   when restoring video drafts or applying an edit; normal text, email and real
   picture references remain intact. Removed references become invalid markers and block submission until fixed.
+  Inline and expanded prompt editors highlight valid picture references with the
+  same muted purple text/background tokens; missing and removed references use
+  the destructive color and a wavy underline. Ordinary email addresses, names and
+  bare @ characters retain normal text. Keep native textarea editing, selection,
+  clipboard, IME and resizing; color markers never change glyph metrics. The
+  decorative highlight layer is hidden from assistive technology and disabled
+  in forced-color mode, which restores native text and selection colors.
+  During IME composition, show the native input and restore highlighting after
+  composition ends so pre-edit text and its native decoration remain visible.
   Templates occupy their own row below the composer; recent tasks are omitted here.
   Template category,
   navigation and card interactions must not move their boxes or scroll the

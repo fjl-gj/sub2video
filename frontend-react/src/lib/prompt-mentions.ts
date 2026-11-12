@@ -1,5 +1,18 @@
 const pictures = /@图片([1-9]\d*)/g
 
+export function pictureMentionSegments(prompt: string, references: readonly string[]) {
+  const available = new Set(references)
+  const segments: { text: string; start: number; state: 'text' | 'reference' | 'invalid' }[] = []
+  let cursor = 0
+  for (const match of prompt.matchAll(/@(?:已移除)?图片[1-9]\d*/g)) {
+    if (match.index > cursor) segments.push({ text: prompt.slice(cursor, match.index), start: cursor, state: 'text' })
+    segments.push({ text: match[0], start: match.index, state: match[0].startsWith('@图片') && available.has(match[0]) ? 'reference' : 'invalid' })
+    cursor = match.index + match[0].length
+  }
+  if (cursor < prompt.length) segments.push({ text: prompt.slice(cursor), start: cursor, state: 'text' })
+  return segments
+}
+
 export function removeEmptyPictureTriggers(prompt: string) {
   return prompt.split('\n').filter(line => line.trim() !== '@').join('\n')
 }

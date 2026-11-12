@@ -15,6 +15,23 @@
 .prompt-editor-mentions > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
 .prompt-editor-empty-reference { display: flex; min-height: 2.75rem; align-items: center; }
 .prompt-editor-error { font-size: .875rem; color: var(--destructive); }
+.prompt-textarea { position: relative; min-width: 0; flex: 0 0 auto; }
+.prompt-textarea-mirror { position: absolute; overflow: hidden; pointer-events: none; white-space: pre-wrap; overflow-wrap: break-word; color: var(--foreground); }
+.prompt-textarea-text { width: 100%; min-height: 100%; }
+.prompt-textarea-mirror mark { padding: 0; border-radius: .25rem; font: inherit; color: var(--reference-foreground); background: var(--reference-background); }
+.prompt-textarea-mirror mark[data-reference-state='invalid'] { color: color-mix(in srgb, var(--destructive) 75%, var(--foreground)); background: color-mix(in srgb, var(--destructive) 10%, var(--background)); text-decoration: underline wavy; }
+.prompt-textarea[data-highlighted='true'] > textarea { position: relative; color: transparent; -webkit-text-fill-color: transparent; caret-color: var(--foreground); background: transparent; }
+.prompt-textarea:has(> .prompt-editor-input) { background: var(--background); border-radius: 1rem; }
+.prompt-textarea[data-highlighted='true'] > textarea::placeholder { color: var(--muted-foreground); -webkit-text-fill-color: var(--muted-foreground); }
+.prompt-textarea[data-highlighted='true'] > textarea::selection { color: var(--foreground); -webkit-text-fill-color: var(--foreground); background: var(--reference-background); }
+.prompt-textarea[data-disabled='true'] > .prompt-textarea-mirror { opacity: .5; }
+.prompt-textarea[data-composing='true'] > .prompt-textarea-mirror { visibility: hidden; }
+.prompt-textarea[data-highlighted='true']:where([data-composing='true']) > textarea { color: var(--foreground); -webkit-text-fill-color: var(--foreground); }
+@media (forced-colors: active) {
+  .prompt-textarea-mirror { display: none; }
+  .prompt-textarea[data-highlighted='true'] > textarea { color: CanvasText; -webkit-text-fill-color: CanvasText; caret-color: CanvasText; }
+  .prompt-textarea[data-highlighted='true'] > textarea::selection { color: HighlightText; -webkit-text-fill-color: HighlightText; background: Highlight; }
+}
 @media (max-width: 47.99rem) {
   .prompt-editor-preview, .prompt-editor-input { font-size: 1rem; }
   .prompt-editor-preview { height: 6rem; min-height: 6rem; }

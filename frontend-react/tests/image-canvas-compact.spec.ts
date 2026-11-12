@@ -102,6 +102,22 @@ test('a local reference is uploaded only on confirmation and never becomes a can
   expect(fixture.paid).toEqual([])
 })
 
+test('image references have the same colors in inline and expanded prompt editing', async ({ page }) => {
+  const fixture = await mockCompactCanvas(page, { refs: 1 })
+  await openCanvas(page)
+  const inline = page.getByLabel('图片描述', { exact: true })
+  await inline.fill('以@图片1为主体，移除@已移除图片2')
+  const mirror = page.locator('.prompt-textarea-mirror').first()
+  await expect(mirror.locator('[data-reference-state="reference"]')).toHaveText('@图片1')
+  await expect(mirror.locator('[data-reference-state="invalid"]')).toHaveText('@已移除图片2')
+  await page.getByRole('button', { name: '展开编辑图片描述', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: '编辑图片描述', exact: true })
+  await expect(editor.locator('[data-reference-state="reference"]')).toHaveText('@图片1')
+  await editor.getByRole('button', { name: '取消', exact: true }).click()
+  await expect.poll(() => fixture.getDocument().draft?.prompt).toBe('以@图片1为主体，移除@已移除图片2')
+  expect(fixture.paid).toEqual([])
+})
+
 test('canvas uploads remain a separate explicit action and do not become generation references', async ({ page }) => {
   const fixture = await mockCompactCanvas(page)
   await openCanvas(page)
