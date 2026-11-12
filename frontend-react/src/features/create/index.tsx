@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
+import { useSidebar } from '@/components/ui/sidebar'
 import { ArrowRight, AtSign, Loader2, Music2, Plus, RefreshCw, X, Type, Images, Image } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errorMessage, isDefiniteRejection } from '@/lib/api'
@@ -26,31 +27,36 @@ import './create.css'
 
 export default function CreatePage() {
   const auth = useAuth()
+  const navigate = useNavigate()
   const client = useQueryClient()
-  const local = useDraft(auth.user?.id)
-  const { draft, update } = local
+  const { setOpenMobile } = useSidebar()
+  const local = useDraft(auth.user?.id, () => setOpenMobile(false))
+  const { draft } = local
   const catalog = useQuery({ queryKey: ['creation-catalog'], queryFn: () => api.get<Catalog>('/client/create/catalog') })
   const modes = catalog.data?.modes.filter(item => item.inputType !== 'unsupported') || []
   const mode = modes.find(item => item.id === draft.modeId) || modes[0]
   const models = catalog.data?.models.filter(item => item.inputTypes.includes(mode?.inputType || '')) || []
   const modelId = models.some(item => item.id === draft.modelId) ? draft.modelId : undefined
-  const [retainedSettings, setRetainedSettings] = useState<{ modeId: string; value: Options } | null>(null)
+  const [retainedSettings, setRetainedSettings] = useState<{ value: Options; duration: number; resolution: string; ratio: string; generateAudio: boolean } | null>(null)
   const options = useQuery({
     queryKey: ['creation-options', mode?.id, modelId],
     queryFn: () => api.get<Options>('/client/create/options', { modeId: mode?.id, modelId }),
     enabled: !!mode?.id && local.ready,
-    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[1] === mode?.id ? previous : undefined,
+    placeholderData: previous => previous,
   })
-  const settings = options.data || (retainedSettings?.modeId === mode?.id ? retainedSettings?.value : undefined)
+  const settings = options.data || retainedSettings?.value
   const parametersReady = options.isSuccess && !options.isPlaceholderData && !options.isFetching
-  function updatePreferences(patch: Partial<typeof draft>) {
-    if ('modelId' in patch && patch.modelId !== draft.modelId && settings && mode) setRetainedSettings({ modeId: mode.id, value: settings })
-    update(patch)
+  const retained = options.isPlaceholderData || !options.data ? retainedSettings : null
+  const duration = retained ? retained.duration : settings?.durations.includes(draft.duration) ? draft.duration : settings?.defaultDuration || settings?.durations[0] || 0
+  const resolution = retained ? retained.resolution : settings?.resolutions.includes(draft.resolution) ? draft.resolution : settings?.defaultResolution || settings?.resolutions[0] || ''
+  const ratio = retained ? retained.ratio : settings?.aspectRatios.includes(draft.ratio) ? draft.ratio : settings?.aspectRatios[0] || ''
+  const generateAudio = retained ? retained.generateAudio : !!settings?.supportsGeneratedAudio && draft.generateAudio
+  function update(patch: Partial<typeof draft>) {
+    if (settings && (patch.modeId !== undefined && patch.modeId !== mode?.id || patch.modelId !== undefined && patch.modelId !== draft.modelId)) {
+      setRetainedSettings({ value: settings, duration, resolution, ratio, generateAudio })
+    }
+    local.update(patch)
   }
-  const duration = settings?.durations.includes(draft.duration) ? draft.duration : settings?.defaultDuration || settings?.durations[0] || 0
-  const resolution = settings?.resolutions.includes(draft.resolution) ? draft.resolution : settings?.defaultResolution || settings?.resolutions[0] || ''
-  const ratio = settings?.aspectRatios.includes(draft.ratio) ? draft.ratio : settings?.aspectRatios[0] || ''
-  const generateAudio = !!settings?.supportsGeneratedAudio && draft.generateAudio
   const [estimate, setEstimate] = useState<Estimate | null>(null)
   const [estimateError, setEstimateError] = useState('')
   const [estimating, setEstimating] = useState(false)
@@ -182,7 +188,7 @@ export default function CreatePage() {
       await Promise.all([client.invalidateQueries({ queryKey: ['wallet'] }), client.invalidateQueries({ queryKey: ['auth-user'] }), client.invalidateQueries({ queryKey: ['tasks'] })])
       toast.success('任务已创建，正在等待生成。')
       await local.flush().catch(() => { toast.warning('任务已创建，本地草稿暂未保留。') })
-      assertSession(); window.location.assign('/app/tasks/' + encodeURIComponent(result.task.id))
+      assertSession(); await navigate({ to: '/app/tasks/' + encodeURIComponent(result.task.id) })
     } catch (error) {
       if (request && !recover && isDefiniteRejection(error)) { await clearPending(userId, request.requestId); setPending(null) }
       else if (getAuthSession().id === sessionId) {
@@ -292,7 +298,7 @@ export default function CreatePage() {
     {(local.error || local.conflict) && <Alert><AlertTitle>{local.conflict ? '草稿已在其他页面更新' : '草稿暂未保留'}</AlertTitle><AlertDescription><p>{local.conflict ? '读取最新草稿后继续编辑，避免覆盖另一个页面的修改。' : local.error}</p><Button size="sm" variant="outline" onClick={() => { void local.reload() }}>读取最新草稿</Button></AlertDescription></Alert>}
     {(pending || pendingError) && <Alert><AlertTitle>有一笔提交需要核对</AlertTitle><AlertDescription><p>{pendingError || '上次请求可能已经创建任务。使用原请求核对，不会重复扣费。'}</p><div className="flex flex-wrap gap-2">{pending && <Button size="sm" onClick={() => { void submit(true) }} disabled={submitting}>核对原请求</Button>}<Button size="sm" variant="outline" asChild><Link to="/app/tasks">查看任务</Link></Button></div></AlertDescription></Alert>}
 
-    <section className="creation-composer" aria-label="镜头编辑器">
+    <section className="creation-composer" aria-label="镜头编辑器" aria-busy={catalog.isPending || options.isFetching || !local.ready}>
       <fieldset disabled={locked} className="creation-editor-fields">
         <PromptEditor ref={promptRef} id="prompt" label="画面描述" value={draft.prompt} onChange={value => update({ prompt: value })} placeholder="描述画面、动作和镜头运动…" disabled={locked} maxLength={4000} mentions={promptMentions} onDropFile={addReferenceImage} onAddReference={() => quickImageInput.current?.click()} />
         {generateAudio && draft.audio && <div className="creation-attached-audio"><Music2 aria-hidden="true" /><span>{draft.audio.name}</span><Button type="button" size="icon" variant="ghost" aria-label="移除参考音频" onClick={() => update({ audio: null })}><X /></Button></div>}
@@ -307,10 +313,10 @@ export default function CreatePage() {
             {(mode?.inputType === 'first_last' || mode?.inputType === 'multi_image') && <CreationMaterials key={mode.inputType} inputType={mode.inputType} images={draft.images} maxImages={mode.inputType === 'first_last' ? 2 : settings?.maxImages || 1} disabled={locked} onChange={changeMaterial} onAssetPick={pickAsset} />}
             <input ref={quickImageInput} type="file" accept="image/jpeg,image/png,image/webp" aria-label="添加本地参考图" className="sr-only" tabIndex={-1} disabled={locked} onChange={event => { addReferenceImage(event.target.files?.[0]); event.target.value = '' }} />
           </div>
-          <CreationPreferences catalog={catalog.data} models={models} modelId={modelId} settings={settings} duration={duration} resolution={resolution} ratio={ratio} generateAudio={generateAudio} audioName={draft.audio?.name} disabled={locked || !settings} parametersReady={parametersReady} parametersPending={options.isFetching} update={updatePreferences} onAudioChange={chooseAudio} />
+          <CreationPreferences catalog={catalog.data} models={models} modelId={modelId} settings={settings} duration={duration} resolution={resolution} ratio={ratio} generateAudio={generateAudio} audioName={draft.audio?.name} disabled={locked || !settings} parametersReady={parametersReady} parametersPending={options.isFetching} update={update} onAudioChange={chooseAudio} />
         </div>
       </fieldset>
-      {(catalog.isPending || options.isPending && mode && !settings || !local.ready) && <p role="status" className="creation-status">正在读取创作能力与草稿…</p>}
+      {(catalog.isPending || options.isPending && mode && !settings || !local.ready) && <p role="status" className="sr-only">正在读取创作能力与草稿…</p>}
       {options.error && <div className="creation-inline-error"><PageError error={options.error} retry={() => { void options.refetch() }} /></div>}
       {mentionError && <p role="alert" className="creation-inline-error">{mentionError}</p>}
       {estimateError && <p role="alert" className="creation-inline-error">{estimateError}</p>}

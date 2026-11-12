@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useRouter } from '@tanstack/react-router'
 import { emptyDraft, type Draft } from './types'
 import { removeEmptyPictureTriggers } from '@/lib/prompt-mentions'
+import { authPortal, portalForPath } from '@/lib/auth-portal'
 
 function database(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -73,7 +75,8 @@ async function writeDraft(
   }
 }
 
-export function useDraft(userId: string | undefined) {
+export function useDraft(userId: string | undefined, beforeNavigate?: () => void) {
+  const router = useRouter()
   const [draft, setDraft] = useState<Draft>(emptyDraft)
   const [ready, setReady] = useState(false)
   const [error, setError] = useState('')
@@ -83,7 +86,11 @@ export function useDraft(userId: string | undefined) {
   const latest = useRef<Draft>(emptyDraft)
   const conflicted = useRef(false)
   const queue = useRef<Promise<void>>(Promise.resolve())
+  const navigationCallback = useRef(beforeNavigate)
   const key = `s2v.react-draft-revision.${userId}`
+  useEffect(() => {
+    navigationCallback.current = beforeNavigate
+  }, [beforeNavigate])
   const reload = useCallback(async () => {
     if (!userId) return
     if (
@@ -159,6 +166,29 @@ export function useDraft(userId: string | undefined) {
     return () => window.clearTimeout(timer)
   }, [draft, ready, userId, conflict, flush])
   useEffect(() => {
+    let destination: string | null = null
+    let saving = false
+    let disposed = false
+    const saveAndNavigate = async () => {
+      saving = true
+      try {
+        do { await flush() } while (dirty.current && !disposed)
+        if (disposed || !destination) return
+        const target = new URL(destination)
+        destination = null
+        saving = false
+        if (portalForPath(target.pathname) === authPortal && (target.pathname === '/' || /^\/(app|auth|admin)(\/|$)/.test(target.pathname))) {
+          navigationCallback.current?.()
+          // A fully qualified href requests document navigation in TanStack Router.
+          void router.navigate({ href: target.pathname + target.search + target.hash }).catch(() => undefined)
+        } else window.location.assign(target.href)
+      } catch {
+        // flush keeps the draft/error visible; a failed save must not leave it.
+      } finally {
+        destination = null
+        saving = false
+      }
+    }
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (dirty.current) {
         event.preventDefault()
@@ -166,14 +196,14 @@ export function useDraft(userId: string | undefined) {
       }
     }
     const navigate = (event: MouseEvent) => {
-      const link = (event.target as Element).closest?.(
-        'a[href]',
-      ) as HTMLAnchorElement | null
+      const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null
       if (
-        !dirty.current ||
+        (!dirty.current && !saving) ||
+        event.defaultPrevented ||
         !link ||
         link.origin !== window.location.origin ||
-        link.target === '_blank' ||
+        (link.target && link.target.toLowerCase() !== '_self') ||
+        link.hasAttribute('download') ||
         event.button !== 0 ||
         event.metaKey ||
         event.ctrlKey ||
@@ -181,21 +211,23 @@ export function useDraft(userId: string | undefined) {
         event.altKey
       )
         return
+      if (link.getAttribute('href')?.trim().startsWith('#') || (link.hash && link.pathname === window.location.pathname && link.search === window.location.search)) {
+        destination = null
+        return
+      }
       event.preventDefault()
-      event.stopPropagation()
-      void flush()
-        .then(() => {
-          window.location.assign(link.href)
-        })
-        .catch(() => undefined)
+      // Keep the event visible to other listeners; the router must wait for the save.
+      destination = link.href
+      if (!saving) void saveAndNavigate()
     }
     window.addEventListener('beforeunload', beforeUnload)
     document.addEventListener('click', navigate, true)
     return () => {
+      disposed = true
       window.removeEventListener('beforeunload', beforeUnload)
       document.removeEventListener('click', navigate, true)
     }
-  }, [flush])
+  }, [flush, router])
   const update = (patch: Partial<Draft>) => {
     if (conflicted.current) return
     dirty.current = true

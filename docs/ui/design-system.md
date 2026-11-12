@@ -126,6 +126,20 @@ baseline and do not override this revision.
   Parameter controls are temporarily read-only without fading the whole group.
   Quote and submit require the current model's successful options, never placeholder
   values; new legal defaults appear together when that response arrives.
+  Apply the same rule to cold mode changes, including the currently displayed
+  duration, resolution and aspect ratio when the new draft resets its raw values.
+  Mode/model loading status uses the existing geometry and accessible busy state;
+  never insert a temporary row into the composer. Give the preference summary a
+  stable desktop width and the price row a stable line box so changed labels or
+  invalidated estimates cannot wrap or resize the toolbar and footer.
+  Base toolbar wrapping on the composer container, including its field padding:
+  at 832px and below, preferences occupy a fixed separate row; at 576px and below,
+  modes occupy their own row. Attachment tools retain a 44px row in every mode.
+  Save dirty drafts before same-portal navigation and continue through the client
+  router without reloading the document. Successful video submission uses the same
+  router to open its task detail. Cross-portal navigation retains document isolation.
+  Close the mobile menu from the successful deferred draft-navigation path, not
+  global router events: background address synchronization must leave it open.
 - Client tasks keep title, type, status and search controls fixed below the shell
   header. A named, focusable results region owns vertical scrolling, including
   pagination; the surrounding workspace does not add a second scrollbar. Cards use
@@ -148,6 +162,10 @@ baseline and do not override this revision.
   and enablement. Both task portals expose 全部 / AI-Image / AI-Video with
   matching server filters and type badges. Type and page change atomically;
   retained results stay inert until the replacement arrives.
+  Customer pagination and search also retain the previous table and scroll
+  position while loading. Keep retained rows inert, disable pagination, and show
+  the returned data's page number until replacement. Loading cannot replace a
+  multi-row table with one temporary row; failures stay explicit and retryable.
   All three record tables share the compact density (32px header, 8px cell
   padding), 16px page section gaps and pagination without duplicated top padding.
   Pagination uses the shared 32px `icon-sm` size (44px touch target on phones).

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Users, UserPlus } from 'lucide-react'
 import { EmptyState, PageError, PageHeader } from '@/components/page-shell'
 import { Badge } from '@/components/ui/badge'
@@ -46,6 +46,7 @@ export function CustomersPage() {
   const [createBusy, setCreateBusy] = useState(false)
   const query = useQuery({
     queryKey: ['admin', 'customers', page, keyword],
+    placeholderData: keepPreviousData,
     queryFn: () =>
       api.get<AdminPage<AdminCustomer>>('/admin/customers', {
         page,
@@ -72,6 +73,9 @@ export function CustomersPage() {
         }}
         refreshing={query.isFetching}
       />
+      <section className="grid min-w-0 grid-cols-1 gap-4" aria-label="管理端客户列表" aria-busy={query.isFetching || query.isPlaceholderData}>
+      {query.isFetching && !query.isPending && <span role="status" className="sr-only">正在更新客户</span>}
+      <div className="min-w-0" inert={query.isPlaceholderData}>
       {query.isError ? (
         <PageError
           error={query.error}
@@ -168,14 +172,16 @@ export function CustomersPage() {
           </Table>
         </div>
       )}
+      </div>
       {query.isSuccess && query.data.total > 0 && (
         <AdminPagination
-          page={page}
+          page={query.isPlaceholderData ? query.data.page : page}
           total={query.data.total}
           onChange={setPage}
-          disabled={query.isFetching}
+          disabled={query.isFetching || query.isPlaceholderData}
         />
       )}
+      </section>
       <Dialog
         open={!!selected}
         onOpenChange={(open) => {
