@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mockApi } from './fixtures'
+import { fillPrompt, mockApi } from './fixtures'
 
 async function recordGenerationWrites(page: Page) {
   const writes: string[] = []
@@ -43,7 +43,7 @@ test('a template changes the draft only after explicit application and never gen
   await mockApi(page)
   const writes = await recordGenerationWrites(page)
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('这段草稿需要由我决定是否替换')
+  await fillPrompt(page, '画面描述', '这段草稿需要由我决定是否替换')
   await page.getByRole('button', { name: '查看模板 瓶身光影', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('应用后将替换当前草稿的提示词与创作模式')
   await expect(page.getByRole('dialog')).toContainText('构图示意')
@@ -82,7 +82,7 @@ test('template categories filter the six editorial examples without editing the 
   const writes = await recordGenerationWrites(page)
   await page.goto('/app/create')
   await expect(page.getByRole('button', { name: /^查看模板 / })).toHaveCount(6)
-  await page.getByLabel('画面描述', { exact: true }).fill('继续使用我的想法')
+  await fillPrompt(page, '画面描述', '继续使用我的想法')
   const filters = page.getByRole('group', { name: '模板分类' })
   await filters.getByRole('button', { name: '风景', exact: true }).click()
   await expect(page.getByRole('button', { name: /^查看模板 / })).toHaveCount(2)
@@ -99,7 +99,7 @@ test('a cross-tab draft conflict prevents an already open template from replacin
   await mockApi(page)
   const writes = await recordGenerationWrites(page)
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('原页面的草稿')
+  await fillPrompt(page, '画面描述', '原页面的草稿')
   await expect.poll(() => page.evaluate(() => localStorage.getItem('s2v.react-draft-revision.usr_fixture'))).toBeTruthy()
   const other = await context.newPage()
   await mockApi(other)
@@ -108,7 +108,7 @@ test('a cross-tab draft conflict prevents an already open template from replacin
     await expect(other.getByLabel('画面描述', { exact: true })).toHaveValue('原页面的草稿')
     await page.getByRole('button', { name: '查看模板 海岸晨光', exact: true }).click()
     await expect(page.getByRole('button', { name: '应用到草稿', exact: true })).toBeEnabled()
-    await other.getByLabel('画面描述', { exact: true }).fill('另一页面已经保留的新草稿')
+    await fillPrompt(other, '画面描述', '另一页面已经保留的新草稿')
     await expect(page.getByRole('dialog')).toContainText('当前草稿暂时不可替换')
     await expect(page.getByRole('button', { name: '应用到草稿', exact: true })).toBeDisabled()
     await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('原页面的草稿')
@@ -124,7 +124,7 @@ test('an unavailable creation mode cannot be activated by a static template', as
     carriers: [], models: [],
   } }))
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('可用模式下的原草稿')
+  await fillPrompt(page, '画面描述', '可用模式下的原草稿')
   await page.getByRole('button', { name: '查看模板 首尾之间', exact: true }).click()
   await page.getByRole('button', { name: '应用到草稿', exact: true }).click()
   await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()

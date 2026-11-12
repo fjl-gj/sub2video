@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -64,6 +64,14 @@ export function TasksPage() {
   });
   const items = tasks.data?.items ?? [];
   const pages = Math.max(1, Math.ceil((tasks.data?.total ?? 0) / PAGE_SIZE));
+  const results = useRef<HTMLElement>(null);
+  const selectionKey = JSON.stringify([kind, status, page, keyword]);
+  const displayedSelection = useRef(selectionKey);
+  useEffect(() => {
+    if (!tasks.isSuccess || tasks.isPlaceholderData) return;
+    if (displayedSelection.current !== selectionKey) results.current?.scrollTo({ top: 0 });
+    displayedSelection.current = selectionKey;
+  }, [selectionKey, tasks.isSuccess, tasks.isPlaceholderData, tasks.dataUpdatedAt]);
   function filterStatus(value: string) {
     setStatus(value);
     setPage(1);
@@ -71,6 +79,7 @@ export function TasksPage() {
 
   return (
     <div className="task-page">
+      <div className="task-page-controls">
       <PageHeader
         title="任务"
         actions={
@@ -121,7 +130,8 @@ export function TasksPage() {
           </Button>
         </div>
       </div>
-      <section aria-label="任务列表" aria-busy={tasks.isFetching || tasks.isPlaceholderData}>
+      </div>
+      <section ref={results} className="task-results scroll-surface" tabIndex={0} aria-label="任务列表" aria-busy={tasks.isFetching || tasks.isPlaceholderData}>
         {tasks.isFetching && !tasks.isPending && <span role="status" className="sr-only">正在更新任务</span>}
         <div className="task-results-content" inert={tasks.isPlaceholderData}>
       {tasks.isPending ? (
@@ -182,6 +192,7 @@ export function TasksPage() {
                       reviewRequired={task.reviewRequired}
                     />
                   </span>
+                  <span className="task-tile-kind"><TaskKindBadge kind={task.kind} /></span>
                   {task.status === "生成中" && (
                     <span className="task-tile-progress">
                       <span className="mb-2 flex justify-between text-xs">
@@ -202,14 +213,10 @@ export function TasksPage() {
                     >
                       {task.title || (task.kind === "image" ? "未命名图片" : "未命名镜头")}
                     </Link>
+                    <p className="task-tile-mode">{task.mode}</p>
                     <div className="task-tile-meta">
-                      <TaskKindBadge kind={task.kind} />
-                      <span>{task.mode}</span>
-                      <span>·</span>
-                      <span>{task.kind === "image" ? `${task.imageParams?.count ?? 1} 张` : task.duration}</span>
-                      <span>·</span>
-                      <span>{task.kind === "image" ? task.imageParams?.size : task.resolution}</span>
-                      <span className="ml-auto font-mono">
+                      <span className="task-tile-specification">{task.kind === "image" ? `${task.imageParams?.count ?? 1} 张 · ${task.imageParams?.size || task.resolution || "—"}` : `${task.duration} · ${task.resolution}`}</span>
+                      <span className="task-tile-price">
                         ¥{task.cost.toFixed(2)}
                       </span>
                     </div>
@@ -221,7 +228,7 @@ export function TasksPage() {
                     <DropdownMenuTrigger asChild>
                       <Button
                         variant="ghost"
-                        size="icon"
+                        size="icon-sm"
                         aria-label={(task.title || task.id) + " 的操作"}
                       >
                         <Ellipsis />

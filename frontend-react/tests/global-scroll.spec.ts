@@ -34,7 +34,7 @@ async function verticalOwners(page: Page) {
       return box.width > 0 && box.height > 0 && /^(auto|scroll)$/.test(style.overflowY)
         && element.scrollHeight > element.clientHeight + 1
     })
-    .map(element => element === workspace ? 'workspace' : `${element.tagName.toLowerCase()}.${element.className}`))
+    .map(element => element === workspace ? 'workspace' : element.classList.contains('task-results') ? 'task-results' : `${element.tagName.toLowerCase()}.${element.className}`))
 }
 
 async function expectHeaderUnmoved(page: Page, original: { y: number; height: number }) {
@@ -71,7 +71,7 @@ async function mockList(page: Page, path: string, items: unknown[]) {
 const entries = [
   { path: '/app/create', portal: 'client', title: '视频创作', ready: async (page: Page) => {
     await expect(page.getByRole('button', { name: '创作偏好', exact: true })).toBeEnabled()
-    await expect(page.getByText(fixtureTask.title, { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '提示词模板', exact: true })).toBeVisible()
   } },
   { path: '/app/tasks', portal: 'client', title: '任务', ready: async (page: Page) => {
     await expect(page.getByRole('region', { name: '任务列表', exact: true })).toHaveAttribute('aria-busy', 'false')
@@ -135,7 +135,7 @@ test('global scroll: seven administration rows and pagination fit a 1280 by 720 
 })
 
 for (const portal of ['client', 'admin'] as const) {
-  test(`global scroll: ${portal} long content remains reachable by keyboard and wheel in one workspace`, async ({ page }) => {
+  test(`global scroll: ${portal} long content remains reachable by keyboard and wheel in its single scroll region`, async ({ page }) => {
     await page.setViewportSize({ width: page.viewportSize()!.width, height: 560 })
     await mockApi(page, { portal })
     const path = portal === 'client' ? '/app/tasks' : '/admin/customers'
@@ -150,10 +150,10 @@ for (const portal of ['client', 'admin'] as const) {
       ? page.getByRole('link', { name: '验收任务 10', exact: true })
       : page.getByText('验收客户 20', { exact: true })
     await expect(last).toBeVisible()
-    const workspace = content(page)
+    const workspace = portal === 'client' ? page.getByRole('region', { name: '任务列表', exact: true }) : content(page)
     const header = await page.locator('.workspace-header').boundingBox()
     expect(header).not.toBeNull()
-    expect(await verticalOwners(page)).toEqual(['workspace'])
+    expect(await verticalOwners(page)).toEqual([portal === 'client' ? 'task-results' : 'workspace'])
     await workspace.focus()
     await page.keyboard.press('PageDown')
     await expect.poll(() => workspace.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
@@ -267,7 +267,7 @@ test('global scroll: idle, hover and keyboard focus change only the scrollbar th
   await mockList(page, '/client/tasks', Array.from({ length: 10 }, (_, index) => ({ ...fixtureTask, id: `tsk_chrome_${index}`, title: `滚动条验收 ${index}` })))
   await page.goto('/app/tasks')
   await expect(page.getByRole('link', { name: '滚动条验收 9', exact: true })).toBeVisible()
-  const workspace = content(page)
+  const workspace = page.getByRole('region', { name: '任务列表', exact: true })
   await page.getByRole('button', { name: '切换深色模式', exact: true }).focus()
   await page.mouse.move(10, 10)
   const idle = await scrollbarState(workspace)

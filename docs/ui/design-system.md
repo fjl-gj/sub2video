@@ -32,8 +32,8 @@ baseline and do not override this revision.
   workspace gutter so this visual change never shifts content. Overflow stays
   with its owner; do not add nested vertical regions to ordinary cards.
   Template rails retain arrows, keyboard navigation and touch scrolling without
-  a permanent native horizontal track. Desktop templates show three full cards
-  within the left column; the section heading uses one row when space allows.
+  a permanent native horizontal track. Desktop templates show four compact cards
+  across their own full-width row; the section heading uses one row when space allows.
 - The user clarified that “人物” meant **任务**. Client navigation has only
   创作、任务、资产、钱包. Admin navigation has only 供应商、客户、任务.
   The authorized AI-Image extension adds a creation mode inside 创作, beside
@@ -45,10 +45,12 @@ baseline and do not override this revision.
   bottom panel. Generated updates preserve node position and current viewport.
   Use the existing font, color and control recipes. Do not add AI-Story, audio
   configuration or character mapping placeholders in this release.
-  Keep a visible 项目资产 action beside the project selector. Image preview and
-  selected-image controls expose 保存到资产 or 查看资产, with an explicit reuse
-  action in the asset library. Asset imports retain their real source project
-  and require confirmation. Show a visible model label and configured price;
+  Keep a visible 项目资产 action beside the project selector, opening a small
+  current-project panel with explicit canvas/reference actions. Each image has
+  persistent save/view-asset and download controls. Asset imports retain their real source project
+  and require confirmation. Reference uploads and imports add generation references
+  only; adding an image to the canvas is a separate explicit action. Keep the model
+  selector accessible by its label, with its configured price;
   only priced size/quality combinations are selectable. Explain incompatible
   reference input beside the composer instead of leaving an unexplained disabled
   generate action. On phones, explicit composer/reference changes may reframe
@@ -80,16 +82,27 @@ baseline and do not override this revision.
   upload/reference tools and mode tabs, a model/output-preferences popover,
   and an explicit price/submit footer, three actual catalog modes, real parameters,
   explicit estimation and final confirmation. Upload only after confirmation.
-  The composer spans the content axis with a larger writing area. Below it,
-  desktop prompt templates and real recent tasks sit side by side on a 7/5
-  split of the 12-column grid; narrow screens stack them. Template category,
+  The video composer and templates share a compact 1120px maximum axis. The prompt
+  is a 64px borderless, non-resizable preview that opens a buffered modal editor;
+  cancel preserves the saved prompt and applying returns focus without scrolling.
+  AI-Image uses the same prompt editor. Mode tabs precede the attachment tools so
+  changing attachments does not move the tabs. The @ control references already
+  attached pictures and inserts @图片N at the prompt cursor; it never opens an asset
+  picker. Removed references become invalid markers and block submission until fixed.
+  Templates occupy their own row below the composer; recent tasks are omitted here.
+  Template category,
   navigation and card interactions must not move their boxes or scroll the
   surrounding workspace; return focus without scrolling when a preview closes.
 - Route code remains split and preloadable. A pending page keeps the shared
   navigation/header mounted and confines its loading state to the content area.
   Same-portal internal links use client routing. Cross-portal document navigation
   remains intentional to preserve independent authentication contexts.
-- Tasks use media grids; task detail gives the real player priority and a compact
+- Client tasks keep title, type, status and search controls fixed below the shell
+  header. A named, focusable results region owns vertical scrolling, including
+  pagination; the surrounding workspace does not add a second scrollbar. Cards use
+  four columns from 1280px, two from 768px and one below 768px. New filters/pages
+  reset result scroll only when the replacement arrives; background refresh preserves
+  the current position. Task detail gives the real player priority and a compact
   parameter sidebar. Assets preserve the project/directory model, with custom
   directory operations and project-wide search. Empty states are quiet and truthful.
   Status, page and search transitions retain the last task results until the
@@ -172,11 +185,11 @@ baseline and do not override this revision.
 - Follow the user feedback: remove decorative microcopy, repeated subtitles and
   duplicate shortcuts. Keep field labels, real status, constraints, errors,
   replacement consent and financial consequences at the relevant action.
-- Creation: one short centered desktop title (left aligned on phones), a dominant white composer, a quiet
-  contrasting action bar, then compact prompt templates and recent media.
+- Creation: one short centered desktop title (left aligned on phones), a compact white composer, a quiet
+  action bar, then prompt templates on a separate row. Recent tasks stay in the task page.
   Template cards show illustration and title; details stay in their dialog.
   Cards form a horizontally scrollable strip within the template column, with
-  a partial next card indicating more content. The section stays beside recent tasks on desktop.
+  a partial next card indicating more content on narrow screens. Desktop shows four cards.
 - Page titles, including creation, use 20px/600; creation section
   titles 16px/600, primary reading 14px. Separate sections by 32-48px and
   keep controls closer within each group. Do not fill empty space with small text.

@@ -1,0 +1,25 @@
+.prompt-editor { display: grid; gap: .25rem; min-width: 0; }
+.prompt-editor-heading { display: flex; align-items: center; justify-content: space-between; min-width: 0; }
+.prompt-editor-preview { display: block; width: 100%; height: 4rem; min-height: 4rem; resize: none; overflow: hidden; padding: .25rem 0; border: 0; background: transparent; box-shadow: none; font: inherit; font-size: .875rem; line-height: 1.5; cursor: text; }
+.prompt-editor-preview::placeholder { color: var(--muted-foreground); }
+.prompt-editor-preview:focus-visible { outline: 2px solid var(--ring); outline-offset: .25rem; border-radius: .25rem; }
+.prompt-editor-preview:disabled { cursor: default; opacity: .5; }
+.prompt-editor-dialog { display: flex; flex-direction: column; width: calc(100% - 2rem); max-width: 48rem; max-height: calc(100dvh - 2rem); overflow-y: auto; }
+.prompt-editor-input { width: 100%; min-height: 12rem; height: min(45dvh, 28rem); flex: 1; min-width: 0; resize: none; padding: .75rem; border: 1px solid var(--border); border-radius: 1rem; background: var(--background); font: inherit; font-size: .875rem; line-height: 1.5; }
+.prompt-editor-input:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.prompt-editor-mentions { display: flex; flex-direction: column; flex-shrink: 0; gap: .25rem; max-height: 12rem; overflow-y: auto; }
+.prompt-editor-mentions > button { display: flex; align-items: center; gap: .75rem; min-height: 2.5rem; padding: .5rem .75rem; border-radius: .5rem; text-align: left; font-size: .875rem; }
+.prompt-editor-mentions > button[aria-selected='true'], .prompt-editor-mentions > button:hover { background: var(--secondary); }
+.prompt-editor-mentions > button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.prompt-editor-mentions > button > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
+.prompt-editor-mention-trigger { margin-right: auto; }
+.prompt-editor-error { font-size: .875rem; color: var(--destructive); }
+@media (max-width: 47.99rem) {
+  .prompt-editor-preview, .prompt-editor-input { font-size: 1rem; }
+  .prompt-editor-dialog { max-height: calc(100dvh - 2rem); }
+  .prompt-editor-input { min-height: 8rem; }
+  .prompt-editor-mentions > button { min-height: 2.75rem; }
+  .prompt-editor-mentions { max-height: 8rem; }
+  .prompt-editor-dialog [data-slot='dialog-footer'] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .prompt-editor-mention-trigger { grid-column: 1 / -1; margin-right: 0; }
+}

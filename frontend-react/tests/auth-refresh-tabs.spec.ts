@@ -1,5 +1,5 @@
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test'
-import { fixtureUser, mockApi } from './fixtures'
+import { fillPrompt, fixtureUser, mockApi } from './fixtures'
 
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
@@ -47,7 +47,7 @@ async function withoutWebLocks(context: BrowserContext) {
 
 async function prepareCreation(page: Page) {
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('跨标签续期保持原始镜头请求')
+  await fillPrompt(page, '画面描述', '跨标签续期保持原始镜头请求')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeEnabled()
 }

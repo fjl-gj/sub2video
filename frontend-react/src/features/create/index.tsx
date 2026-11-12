@@ -8,13 +8,13 @@ import { useAuth } from '@/lib/auth'
 import { getAuthSession } from '@/lib/auth-session'
 import { PageError } from '@/components/page-shell'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
+import { PromptEditor, type PromptEditorHandle, type PromptMention } from '@/components/ui/prompt-editor'
+import { invalidatePictureMentions, pictureMentionError, removePictureMention } from '@/lib/prompt-mentions'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useDraft } from './use-draft'
 import { clearPending, loadPending, requestId, savePending, type Pending } from './pending'
 import { AssetPicker } from './asset-picker'
-import { RecentTasks } from './recent-tasks'
 import { CreationPreferences } from './preferences'
 import { CreationMaterials } from './materials'
 import { PromptTemplates } from './prompt-templates'
@@ -57,6 +57,7 @@ export default function CreatePage() {
   const fromTask = new URLSearchParams(window.location.search).get('fromTask') || ''
   const fromImage = new URLSearchParams(window.location.search).get('fromImage') || ''
   const quickImageInput = useRef<HTMLInputElement>(null)
+  const promptRef = useRef<PromptEditorHandle>(null)
   const assetPickerTrigger = useRef<HTMLElement | null>(null)
   const estimateSequence = useRef(0)
   const active = useRef(true)
@@ -65,7 +66,9 @@ export default function CreatePage() {
   const materialsReady = mode?.inputType === 'text' || (mode?.inputType === 'first_last'
     ? !!draft.images[0] && !!draft.images[1]
     : imageCount >= (settings?.minImages || 1) && imageCount <= (settings?.maxImages || 9))
-  const canEstimate = !!mode?.enabled && !!settings && !!duration && !!resolution && !!ratio && materialsReady
+  const promptMentions: PromptMention[] = mode?.inputType === 'text' ? [] : draft.images.flatMap((file, index) => file ? [{ id: `picture-${index + 1}`, label: `图片${index + 1} · ${file.name}`, text: `@图片${index + 1}` }] : [])
+  const mentionError = pictureMentionError(draft.prompt, mode?.inputType === 'text' ? [] : draft.images.flatMap((file, index) => file ? [index + 1] : []))
+  const canEstimate = !!mode?.enabled && !!settings && !!duration && !!resolution && !!ratio && materialsReady && !mentionError
   const fingerprint = JSON.stringify([
     mode?.id, modelId, duration, resolution, ratio, generateAudio,
     draft.images.map(file => file instanceof File ? [file.name, file.size, file.lastModified] : file ? [file.type, file.id] : null),
@@ -214,21 +217,21 @@ export default function CreatePage() {
       if (index > 1) return
       const images = [...draft.images]
       images[index] = image
-      update({ images })
+      update({ images, ...(!image ? { prompt: removePictureMention(draft.prompt, index, false) } : {}) })
     } else if (mode?.inputType === 'multi_image') {
       if (index > draft.images.length) return
       if (image && !draft.images[index] && imageCount >= (settings?.maxImages || 1)) return
       const images = [...draft.images]
       if (image) images[index] = image
       else images.splice(index, 1)
-      update({ images })
+      update({ images, ...(!image ? { prompt: removePictureMention(draft.prompt, index) } : {}) })
     }
   }
 
 
   function changeMode(next: Catalog['modes'][number]) {
     if (locked || !next.enabled || next.id === mode?.id) return
-    update({ modeId: next.id, modelId: '', images: [], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' })
+    update({ modeId: next.id, modelId: '', prompt: invalidatePictureMentions(draft.prompt), images: [], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' })
     setEstimate(null)
   }
   function availableReferenceSlot() {
@@ -260,12 +263,6 @@ export default function CreatePage() {
     slot.images[slot.index] = file
     update(slot.nextMode.id === mode?.id ? { images: slot.images } : { modeId: slot.nextMode.id, modelId: '', images: slot.images, audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' })
   }
-  function openReferenceAsset() {
-    const slot = availableReferenceSlot()
-    if (!slot) return
-    if (slot.nextMode.id !== mode?.id) update({ modeId: slot.nextMode.id, modelId: '', images: [], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' })
-    pickAsset(slot.index)
-  }
   function applyTemplate(inputType: Exclude<InputType, 'unsupported'>, prompt: string) {
     if (locked || pending || pendingError) throw new Error('请先读取最新草稿或核对尚未完成的提交。')
     const nextMode = modes.find(item => item.inputType === inputType && item.enabled)
@@ -290,35 +287,34 @@ export default function CreatePage() {
 
     <section className="creation-composer" aria-label="镜头编辑器">
       <fieldset disabled={locked} className="creation-editor-fields">
-        <div className="creation-prompt-heading"><Label htmlFor="prompt">画面描述</Label>{draft.prompt.length >= 3600 && <span>{draft.prompt.length} / 4000</span>}</div>
-        <textarea id="prompt" name="prompt" maxLength={4000} value={draft.prompt} onChange={event => update({ prompt: event.target.value })} placeholder="描述画面、动作和镜头运动…" className="creation-prompt scroll-surface" onDragOver={event => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }} onDrop={event => { if (event.dataTransfer.files.length) { event.preventDefault(); addReferenceImage(event.dataTransfer.files[0]) } }} />
+        <PromptEditor ref={promptRef} id="prompt" label="画面描述" value={draft.prompt} onChange={value => update({ prompt: value })} placeholder="描述画面、动作和镜头运动…" disabled={locked} maxLength={4000} mentions={promptMentions} onDropFile={addReferenceImage} />
         {generateAudio && draft.audio && <div className="creation-attached-audio"><Music2 aria-hidden="true" /><span>{draft.audio.name}</span><Button type="button" size="icon" variant="ghost" aria-label="移除参考音频" onClick={() => update({ audio: null })}><X /></Button></div>}
         <div className="creation-composer-toolbar">
-          <div className="creation-tools">
-            <Button type="button" size="icon" variant="ghost" aria-label="添加本地参考图片" title="添加参考图片" disabled={locked} onClick={() => quickImageInput.current?.click()}><Plus /></Button>
-            <Button type="button" size="icon" variant="ghost" aria-label="引用资产素材" title="从资产中引用图片" disabled={locked} onClick={openReferenceAsset}><AtSign /></Button>
-            {(mode?.inputType === 'first_last' || mode?.inputType === 'multi_image') && <CreationMaterials key={mode.inputType} inputType={mode.inputType} images={draft.images} maxImages={mode.inputType === 'first_last' ? 2 : settings?.maxImages || 1} disabled={locked} onChange={changeMaterial} onAssetPick={pickAsset} />}
-            <input ref={quickImageInput} type="file" accept="image/jpeg,image/png,image/webp" aria-label="添加本地参考图" className="sr-only" tabIndex={-1} disabled={locked} onChange={event => { addReferenceImage(event.target.files?.[0]); event.target.value = '' }} />
-          </div>
           <div className="creation-modes" role="tablist" aria-label="创作模式">{modes.map(item => {
               const Icon = item.inputType === 'text' ? Type : item.inputType === 'first_last' ? Image : Images
               return <button key={item.id} type="button" role="tab" title={item.name} aria-selected={mode?.id === item.id} disabled={!item.enabled || locked} onClick={() => changeMode(item)}><Icon aria-hidden="true" /><span>{item.inputType === 'first_last' ? '首尾帧' : item.inputType === 'multi_image' ? '多图参考' : '文生视频'}</span></button>
           })}</div>
+          <div className="creation-tools">
+            <Button type="button" size="icon" variant="ghost" aria-label="添加本地参考图片" title="添加参考图片" disabled={locked} onClick={() => quickImageInput.current?.click()}><Plus /></Button>
+            <Button type="button" size="icon" variant="ghost" aria-label="插入图片引用" title={promptMentions.length ? '插入图片引用' : '请先添加参考图片'} disabled={locked || !promptMentions.length} onClick={() => promptRef.current?.insertMention()}><AtSign /></Button>
+            {(mode?.inputType === 'first_last' || mode?.inputType === 'multi_image') && <CreationMaterials key={mode.inputType} inputType={mode.inputType} images={draft.images} maxImages={mode.inputType === 'first_last' ? 2 : settings?.maxImages || 1} disabled={locked} onChange={changeMaterial} onAssetPick={pickAsset} />}
+            <input ref={quickImageInput} type="file" accept="image/jpeg,image/png,image/webp" aria-label="添加本地参考图" className="sr-only" tabIndex={-1} disabled={locked} onChange={event => { addReferenceImage(event.target.files?.[0]); event.target.value = '' }} />
+          </div>
           <CreationPreferences catalog={catalog.data} models={models} modelId={modelId} settings={settings} duration={duration} resolution={resolution} ratio={ratio} generateAudio={generateAudio} audioName={draft.audio?.name} disabled={locked || !settings || options.isFetching} update={update} onAudioChange={chooseAudio} />
         </div>
       </fieldset>
       {(catalog.isPending || options.isPending && mode || !local.ready) && <p role="status" className="creation-status">正在读取创作能力与草稿…</p>}
       {options.error && <div className="creation-inline-error"><PageError error={options.error} retry={() => { void options.refetch() }} /></div>}
+      {mentionError && <p role="alert" className="creation-inline-error">{mentionError}</p>}
       {estimateError && <p role="alert" className="creation-inline-error">{estimateError}</p>}
       {submitError && <p role="alert" className="creation-inline-error">{submitError}</p>}
       <div className="creation-submit-bar">
         <div className="creation-price" data-estimated={!!estimate}>{estimate && <span>预计费用</span>}<strong>{estimate ? '¥ ' + estimate.billing.estimatedTotal.toFixed(2) : '等待预估'}</strong></div>
-        <div className="creation-submit-actions"><Button variant="outline" size="lg" disabled={!canEstimate || estimating || locked} onClick={() => { void getEstimate() }}>{estimating ? <Loader2 className="animate-spin" /> : <RefreshCw />}预估费用</Button><Button size="lg" disabled={!estimate?.available || !draft.prompt.trim() || locked || !!pending || !!pendingError} onClick={() => setConfirm(true)}>{submitting && <Loader2 className="animate-spin" />}生成视频<ArrowRight /></Button></div>
+        <div className="creation-submit-actions"><Button variant="outline" size="lg" disabled={!canEstimate || estimating || locked} onClick={() => { void getEstimate() }}>{estimating ? <Loader2 className="animate-spin" /> : <RefreshCw />}预估费用</Button><Button size="lg" disabled={!canEstimate || !estimate?.available || !draft.prompt.trim() || locked || !!pending || !!pendingError} onClick={() => setConfirm(true)}>{submitting && <Loader2 className="animate-spin" />}生成视频<ArrowRight /></Button></div>
       </div>
     </section>
     <div className="creation-support">
       <PromptTemplates disabled={locked || !!pending || !!pendingError || !catalog.data} onApply={applyTemplate} />
-      <RecentTasks />
     </div>
     <AssetPicker open={pickerIndex !== null} onOpenChange={open => { if (!open) setPickerIndex(null) }} onCloseAutoFocus={event => {
       event.preventDefault()

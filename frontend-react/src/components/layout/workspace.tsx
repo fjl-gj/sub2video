@@ -44,6 +44,7 @@ import {
 import { PageError, PageHeader } from '@/components/page-shell'
 import { useAuth } from '@/lib/auth'
 import { api } from '@/lib/api'
+import { cn } from '@/lib/utils'
 import './workspace.css'
 
 const clientNav = [
@@ -201,7 +202,7 @@ export default function Workspace({ admin = false }: { admin?: boolean }) {
   }
   return (
     <AuthGate admin={admin}>
-      <SidebarProvider className={pathname.startsWith('/app/create/image') ? 'workspace-shell workspace-image-canvas' : 'workspace-shell'} style={{ '--sidebar-width': 'var(--navigation-width)' } as CSSProperties}>
+      <SidebarProvider className={cn('workspace-shell', pathname.startsWith('/app/create/image') && 'workspace-image-canvas', pathname === '/app/tasks' && 'workspace-task-list')} style={{ '--sidebar-width': 'var(--navigation-width)' } as CSSProperties}>
         <Sidebar variant="sidebar" collapsible="icon">
           <SidebarHeader className="workspace-brand">
             <SidebarMenu>

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { mockApi } from './fixtures'
+import { fillPrompt, mockApi } from './fixtures'
 
 async function expectUnifiedUiFont(page: Page, controls: Locator[]) {
   const loaded = await page.evaluate(async () => {
@@ -159,9 +159,7 @@ test('creation estimates without charging and requires final confirmation', asyn
     })
   })
   await page.goto('/app/create')
-  await page
-    .getByLabel('画面描述', { exact: true })
-    .fill('清晨的海岸，镜头缓缓推进。')
+  await fillPrompt(page, '画面描述', '清晨的海岸，镜头缓缓推进。')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await expect(page.getByText('¥ 0.18', { exact: true })).toBeVisible()
   expect(writes).toBe(0)
@@ -191,7 +189,7 @@ test('a lost response replays the exact persisted payload and idempotency key', 
       })
   })
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('原始镜头描述')
+  await fillPrompt(page, '画面描述', '原始镜头描述')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await expect(
     page.getByRole('button', { name: '生成视频', exact: true }),
@@ -201,9 +199,7 @@ test('a lost response replays the exact persisted payload and idempotency key', 
   await expect(page.getByText('有一笔提交需要核对')).toBeVisible()
   await page.reload()
   await expect(page.getByRole('button', { name: '核对原请求' })).toBeVisible()
-  await page
-    .getByLabel('画面描述', { exact: true })
-    .fill('修改后的描述不能替换原始请求')
+  await fillPrompt(page, '画面描述', '修改后的描述不能替换原始请求')
   await page.getByRole('button', { name: '核对原请求' }).click()
   await expect(page).toHaveURL(/\/app\/tasks\/tsk_1$/)
   expect(writes).toHaveLength(2)
@@ -234,9 +230,7 @@ test('first and last frames remain local until confirmation and submit owned upl
   })
   await page.goto('/app/create')
   await page.getByRole('tab', { name: '首尾帧', exact: true }).click()
-  await page
-    .getByLabel('画面描述', { exact: true })
-    .fill('从清晨到日落的同一海岸')
+  await fillPrompt(page, '画面描述', '从清晨到日落的同一海岸')
   await expect(
     page.getByRole('button', { name: '预估费用', exact: true }),
   ).toBeDisabled()
@@ -276,9 +270,7 @@ test('unavailable estimates cannot submit and do not fake a price', async ({
     }),
   )
   await page.goto('/app/create')
-  await page
-    .getByLabel('画面描述', { exact: true })
-    .fill('一次没有可用供给的镜头')
+  await fillPrompt(page, '画面描述', '一次没有可用供给的镜头')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await expect(
     page.getByRole('alert').filter({ hasText: '对象存储暂不可用' }),
@@ -293,7 +285,7 @@ test('changing generation parameters invalidates the displayed estimate', async 
 }) => {
   await mockApi(page)
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('云层间的阳光')
+  await fillPrompt(page, '画面描述', '云层间的阳光')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await expect(
     page.getByRole('button', { name: '生成视频', exact: true }),
@@ -321,7 +313,7 @@ test('a malformed success response retains the original pending request', async 
     })
   })
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('保持原始提交记录')
+  await fillPrompt(page, '画面描述', '保持原始提交记录')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await page.getByRole('button', { name: '生成视频', exact: true }).click()
   await page.getByRole('button', { name: '确认并生成', exact: true }).click()
@@ -359,7 +351,7 @@ test('authorization refusal during recovery cannot discard a possibly accepted r
     })
   })
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('需要核对的原始描述')
+  await fillPrompt(page, '画面描述', '需要核对的原始描述')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await page.getByRole('button', { name: '生成视频', exact: true }).click()
   await page.getByRole('button', { name: '确认并生成', exact: true }).click()
@@ -378,10 +370,9 @@ test('leaving immediately after editing flushes the latest draft', async ({
 }) => {
   await mockApi(page)
   await page.goto('/app/create')
-  await page
-    .getByLabel('画面描述', { exact: true })
-    .fill('离开前最后输入的镜头描述')
-  await page.getByRole('link', { name: '全部任务', exact: true }).click()
+  await fillPrompt(page, '画面描述', '离开前最后输入的镜头描述')
+  if ((page.viewportSize()?.width ?? 1440) < 768) await page.getByRole('button', { name: '展开或收起导航', exact: true }).click()
+  await page.getByRole('link', { name: '任务', exact: true }).click()
   await expect(page).toHaveURL(/\/app\/tasks$/)
   await page.goto('/app/create')
   await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue(
@@ -395,9 +386,7 @@ test('two open tabs cannot overwrite an unresolved task submission', async ({
 }) => {
   await mockApi(page)
   await page.goto('/app/create')
-  await page
-    .getByLabel('画面描述', { exact: true })
-    .fill('两个标签页中的同一个镜头')
+  await fillPrompt(page, '画面描述', '两个标签页中的同一个镜头')
   await expect
     .poll(() =>
       page.evaluate(() =>
@@ -453,7 +442,7 @@ test('a draft changed in another tab blocks an already open generation confirmat
     return route.fallback()
   })
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('准备确认的原始草稿')
+  await fillPrompt(page, '画面描述', '准备确认的原始草稿')
   await expect.poll(() => page.evaluate(() => localStorage.getItem('s2v.react-draft-revision.usr_fixture'))).toBeTruthy()
   const other = await context.newPage()
   await mockApi(other)
@@ -463,7 +452,7 @@ test('a draft changed in another tab blocks an already open generation confirmat
     await page.getByRole('button', { name: '预估费用', exact: true }).click()
     await page.getByRole('button', { name: '生成视频', exact: true }).click()
     await expect(page.getByRole('button', { name: '确认并生成' })).toBeEnabled()
-    await other.getByLabel('画面描述', { exact: true }).fill('另一页已经保存的新草稿')
+    await fillPrompt(other, '画面描述', '另一页已经保存的新草稿')
     await expect(page.getByRole('dialog').getByRole('alert')).toContainText('草稿已在其他页面更新')
     await expect(page.getByRole('button', { name: '确认并生成' })).toBeDisabled()
     expect(writes).toBe(0)

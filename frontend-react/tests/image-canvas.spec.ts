@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
-import { mockApi } from './fixtures'
-import type { CanvasItem } from '../src/features/image-canvas/types'
+import { fillPrompt, mockApi } from './fixtures'
+import type { CanvasDocument, CanvasItem } from '../src/features/image-canvas/types'
 
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64')
 const originalNode: CanvasItem = { id: 'node_asset', type: 'image', x: 96, y: 48, width: 256, height: 312, assetId: 'asset_canvas', text: '画布图片' }
@@ -14,7 +14,7 @@ async function mockCanvas(page: Page, options?: { empty?: boolean; lostResponse?
   await mockApi(page)
   let revision = 0
   let failSave = !!options?.conflict
-  let document = { projectId: 'prj_1', revision, nodes: options?.empty ? [] : [originalNode], viewport: { x: 0, y: 0, zoom: 1 }, draft: { prompt: '', modelId: 'image_flare', size: '1024x1024', quality: 'low' } }
+  let document: CanvasDocument = { projectId: 'prj_1', revision, nodes: options?.empty ? [] : [originalNode], viewport: { x: 0, y: 0, zoom: 1 }, draft: { prompt: '', modelId: 'image_flare', size: '1024x1024', quality: 'low' } }
   const writes: Array<{ path: string; body: Record<string, unknown> }> = []
   const saved: Array<typeof document> = []
   await page.route('**/api/v1/client/images/catalog', route => route.fulfill({ json: {
@@ -97,7 +97,7 @@ test('image canvas requires a quote and confirmation before creating one image t
   await openCanvas(page)
   await page.locator('.react-flow__node[data-id="node_asset"] .image-canvas-node-caption').click()
   await page.getByRole('button', { name: '将图片用作参考', exact: true }).click()
-  await page.getByLabel('图片描述', { exact: true }).fill('海边的咖啡店')
+  await fillPrompt(page, '图片描述', '海边的咖啡店')
   await expect(page.getByRole('button', { name: '生成图片', exact: true })).toBeDisabled()
   await expect(page.getByRole('img', { name: '参考图片 1', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
@@ -119,7 +119,7 @@ test('an uncertain image response is recovered after refresh using the same requ
   const fixture = await mockCanvas(page, { empty: true, lostResponse: true })
   await openCanvas(page)
   await expandComposer(page)
-  await page.getByLabel('图片描述', { exact: true }).fill('海边的咖啡店')
+  await fillPrompt(page, '图片描述', '海边的咖啡店')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await page.getByRole('button', { name: '¥0.50 · 生成', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '确认生成图片', exact: true })
@@ -152,7 +152,7 @@ test('a changed image price clears the rejected reservation and requires a fresh
   })
   await openCanvas(page)
   await expandComposer(page)
-  await page.getByLabel('图片描述', { exact: true }).fill('海边的咖啡店')
+  await fillPrompt(page, '图片描述', '海边的咖啡店')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await page.getByRole('button', { name: '¥0.50 · 生成', exact: true }).click()
   await page.getByRole('dialog', { name: '确认生成图片', exact: true }).getByRole('button', { name: '确认生成', exact: true }).click()
@@ -186,7 +186,7 @@ test('an unavailable image configuration receipt leaves no paid task or locked p
   })
   await openCanvas(page)
   await expandComposer(page)
-  await page.getByLabel('图片描述', { exact: true }).fill('海边的咖啡店')
+  await fillPrompt(page, '图片描述', '海边的咖啡店')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await page.getByRole('button', { name: '¥0.50 · 生成', exact: true }).click()
   await page.getByRole('dialog', { name: '确认生成图片', exact: true }).getByRole('button', { name: '确认生成', exact: true }).click()
@@ -222,7 +222,7 @@ test('cancelled canvas uploads and unavailable image models cannot create paid t
   const fixture = await mockCanvas(page, { unavailable: true })
   await openCanvas(page)
   await expandComposer(page)
-  await page.getByLabel('图片描述', { exact: true }).fill('准备好的画面')
+  await fillPrompt(page, '图片描述', '准备好的画面')
   await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeDisabled()
   await expect(page.getByRole('button', { name: '生成图片', exact: true })).toBeDisabled()
   await page.getByLabel('选择画布图片文件', { exact: true }).setInputFiles({ name: '准备图片.png', mimeType: 'image/png', buffer: png })
@@ -235,7 +235,7 @@ test('cancelled canvas uploads and unavailable image models cannot create paid t
 test('an image can be offered to video creation without replacing its draft until confirmation', async ({ page }) => {
   const fixture = await mockCanvas(page)
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('保留我的视频提示词')
+  await fillPrompt(page, '画面描述', '保留我的视频提示词')
   await page.getByRole('link', { name: 'AI-Image', exact: true }).click()
   await expect(page.getByRole('heading', { name: '图片画布', exact: true })).toBeVisible()
   await page.locator('.react-flow__node[data-id="node_asset"] .image-canvas-node-caption').click()
@@ -297,7 +297,7 @@ test('image model choices show prices, persist the selected model and explain re
   await expect(page.getByRole('option')).toHaveCount(5)
   await expect(page.getByRole('option').first()).toContainText('¥0.05／张')
   await page.getByRole('option', { name: 'gpt-image-2.6-flare', exact: false }).click()
-  await page.getByLabel('图片描述', { exact: true }).fill('测试模型与参考图')
+  await fillPrompt(page, '图片描述', '测试模型与参考图')
   await page.locator('.image-canvas-node-caption').click()
   await page.getByRole('button', { name: '将图片用作参考', exact: true }).click()
   await page.getByRole('combobox', { name: '图片模型', exact: true }).click()
@@ -306,8 +306,8 @@ test('image model choices show prices, persist the selected model and explain re
   await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeDisabled()
   await page.getByRole('button', { name: '清空参考图', exact: true }).click()
   await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeEnabled()
-  await expect.poll(() => fixture.getDocument().draft.modelId).toBe('gpt-image-2.6-sunburst')
-  await expect.poll(() => fixture.getDocument().draft.size).toBe('1536x1024')
+  await expect.poll(() => fixture.getDocument().draft?.modelId).toBe('gpt-image-2.6-sunburst')
+  await expect.poll(() => fixture.getDocument().draft?.size).toBe('1536x1024')
   await page.reload()
   await expandComposer(page)
   await expect(page.getByRole('combobox', { name: '图片模型', exact: true })).toContainText('gpt-image-2.6-sunburst')
@@ -332,7 +332,7 @@ test('image parameters offer only priced combinations and reset quality when siz
   await expect(page.getByRole('option')).toContainText('高')
 })
 
-test('asset import requires confirmation, links the source project and can be reused as reference', async ({ page }) => {
+test('reference import requires confirmation without adding a node; canvas import retains its source project', async ({ page }) => {
   const fixture = await mockCanvas(page, { empty: true })
   await page.route('**/api/v1/client/projects/prj_1/assets?*', route => route.fulfill({ json: { items: [{ id: 'asset_canvas', name: '画布图片.png', type: 'image', url: '/api/v1/client/assets/asset_canvas' }] } }))
   await page.goto('/app/create/image?project=prj_1&fromAsset=asset_canvas&assetAction=reference')
@@ -341,9 +341,13 @@ test('asset import requires confirmation, links the source project and can be re
   expect(fixture.getDocument().nodes).toEqual([])
   await dialog.getByRole('button', { name: '确认用作参考', exact: true }).click()
   await expect(dialog).not.toBeVisible()
+  await expect.poll(() => fixture.getDocument().draft?.sourceMeta?.refs?.length).toBe(1)
+  expect(fixture.getDocument().nodes).toEqual([])
+  await expect(page.getByRole('img', { name: '参考图片 1', exact: true })).toBeVisible()
+  await page.goto('/app/create/image?project=prj_1&fromAsset=asset_canvas&assetAction=canvas')
+  await page.getByRole('dialog', { name: '添加资产到画布', exact: true }).getByRole('button', { name: '添加到画布', exact: true }).click()
   await expect.poll(() => fixture.getDocument().nodes[0]?.assetId).toBe('asset_canvas')
   await expect.poll(() => fixture.getDocument().nodes[0]?.assetProjectId).toBe('prj_1')
-  await expect(page.getByRole('img', { name: '参考图片 1', exact: true })).toBeVisible()
   await page.locator('.image-canvas-node-caption').click()
   await page.getByRole('button', { name: '查看图片所在资产', exact: true }).click()
   await expect(page).toHaveURL(/\/app\/assets\?project=prj_1&keyword=/)
@@ -454,7 +458,7 @@ test('visual image generation confirmation shows the selected model, parameters 
   await mockCanvas(page)
   await openCanvas(page)
   await expandComposer(page)
-  await page.getByLabel('图片描述', { exact: true }).fill('清晨的海边咖啡店，阳光穿过玻璃窗。')
+  await fillPrompt(page, '图片描述', '清晨的海边咖啡店，阳光穿过玻璃窗。')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await page.getByRole('button', { name: '¥0.50 · 生成', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '确认生成图片', exact: true })).toBeVisible()

@@ -22,6 +22,8 @@
 }
 .workspace-image-canvas .workspace-scroll { display: flex; overflow: hidden; scrollbar-gutter: auto; }
 .workspace-image-canvas .workspace-main { display: flex; flex: 1; min-width: 0; min-height: 0; max-width: none; padding: 0; }
+.workspace-task-list .workspace-scroll { display: flex; overflow: hidden; scrollbar-gutter: auto; }
+.workspace-task-list .workspace-main { display: flex; flex: 1; min-width: 0; min-height: 0; }
 .workspace-header {
   z-index: 20;
   display: flex;

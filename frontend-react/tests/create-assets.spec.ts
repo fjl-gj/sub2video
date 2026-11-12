@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { fixtureTask, mockApi } from './fixtures'
+import { fillPrompt, fixtureTask, mockApi } from './fixtures'
 
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6sV0AAAAASUVORK5CYII=', 'base64')
 
@@ -39,7 +39,7 @@ test('asset selection previews owned content and submits its existing ID without
   await expect(page.getByRole('img', { name: '已收藏的参考图.png' })).toBeVisible()
   await expect(materials).toBeFocused()
   await expect(page.getByRole('alert').filter({ hasText: '12 MB' })).toHaveCount(0)
-  await page.getByLabel('画面描述', { exact: true }).fill('使用已有参考素材的镜头')
+  await fillPrompt(page, '画面描述', '使用已有参考素材的镜头')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   expect(writes).toBe(0)
   await page.getByRole('button', { name: '生成视频', exact: true }).click()
@@ -57,7 +57,7 @@ test('a malformed image upload cannot reach task creation or retain an invalid p
   await page.goto('/app/create')
   await page.getByRole('tab', { name: '多图参考' }).click()
   await page.getByLabel('添加参考图').setInputFiles({ name: 'owned.png', mimeType: 'image/png', buffer: image })
-  await page.getByLabel('画面描述', { exact: true }).fill('无效上传不能进入扣费提交')
+  await fillPrompt(page, '画面描述', '无效上传不能进入扣费提交')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await page.getByRole('button', { name: '生成视频', exact: true }).click()
   await page.getByRole('button', { name: '确认并生成' }).click()
@@ -74,7 +74,7 @@ test('reconfiguration requires explicit draft replacement and restores reference
   await page.route('**/api/v1/client/uploads/upl_last', route => route.fulfill({ contentType: 'image/png', body: image }))
   await page.route(/\/api\/v1\/client\/tasks$/, route => { if (route.request().method() === 'POST') writes++; return route.fallback() })
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('保留中的草稿')
+  await fillPrompt(page, '画面描述', '保留中的草稿')
   await expect.poll(() => page.evaluate(() => localStorage.getItem('s2v.react-draft-revision.usr_fixture'))).toBeTruthy()
   await page.goto('/app/create?fromTask=tsk_original')
   await expect(page.getByRole('dialog')).toContainText('应用后会替换当前草稿')

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mockApi } from './fixtures'
+import { fillPrompt, mockApi } from './fixtures'
 
 const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6sV0AAAAASUVORK5CYII=', 'base64')
 
@@ -13,7 +13,7 @@ test('adding a local reference from text mode keeps the prompt and waits for gen
     return route.fallback()
   })
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('保留这段提示词，加入一个参考画面')
+  await fillPrompt(page, '画面描述', '保留这段提示词，加入一个参考画面')
   await expect(page.getByRole('tab', { name: '文生视频', exact: true })).toHaveAttribute('aria-selected', 'true')
   await page.getByLabel('添加本地参考图', { exact: true }).setInputFiles({ name: 'camera-reference.png', mimeType: 'image/png', buffer: image })
   await expect(page.getByRole('tab', { name: '多图参考', exact: true })).toHaveAttribute('aria-selected', 'true')
@@ -25,7 +25,7 @@ test('adding a local reference from text mode keeps the prompt and waits for gen
   expect(tasks).toBe(0)
 })
 
-test('the asset reference tool enters image mode and reuses the owned asset after explicit confirmation', async ({ page }) => {
+test('attachment controls reuse owned assets without uploading and task creation still requires confirmation', async ({ page }) => {
   await mockApi(page)
   let uploads = 0
   let tasks = 0
@@ -43,17 +43,20 @@ test('the asset reference tool enters image mode and reuses the owned asset afte
     return route.fulfill({ status: 201, json: { task: { id: 'tsk_reference_tool' } } })
   })
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('使用自己收藏的参考画面')
-  await page.getByRole('button', { name: '引用资产素材', exact: true }).click()
+  await fillPrompt(page, '画面描述', '使用自己收藏的参考画面')
+  await page.getByRole('tab', { name: '多图参考', exact: true }).click()
+  await page.getByRole('button', { name: '管理参考图片', exact: true }).click()
+  await page.getByRole('button', { name: '从资产选择', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('从资产中选择')
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('button', { name: '引用资产素材', exact: true })).toBeFocused()
-  await page.getByRole('button', { name: '引用资产素材', exact: true }).click()
+  await expect(page.getByRole('button', { name: '管理参考图片', exact: true })).toBeFocused()
+  await page.getByRole('button', { name: '管理参考图片', exact: true }).click()
+  await page.getByRole('button', { name: '从资产选择', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('从资产中选择')
   await page.getByRole('button', { name: /镜头参考\.png/ }).click()
   await expect(page.getByRole('tab', { name: '多图参考', exact: true })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('img', { name: '镜头参考.png', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: '引用资产素材', exact: true })).toBeFocused()
+  await expect(page.getByRole('button', { name: '管理参考图片', exact: true })).toBeFocused()
   await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('使用自己收藏的参考画面')
   expect(tasks).toBe(0)
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
@@ -68,7 +71,7 @@ test('the asset reference tool enters image mode and reuses the owned asset afte
 test('creation preferences support keyboard selection, invalidate the quote and return focus on close', async ({ page }) => {
   await mockApi(page)
   await page.goto('/app/create')
-  await page.getByLabel('画面描述', { exact: true }).fill('检查当前镜头的时长和费用')
+  await fillPrompt(page, '画面描述', '检查当前镜头的时长和费用')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeEnabled()
   const preferences = page.getByRole('button', { name: '创作偏好', exact: true })

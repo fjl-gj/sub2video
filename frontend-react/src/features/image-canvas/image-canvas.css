@@ -24,7 +24,7 @@
 .image-canvas-selection-tools > span { max-width: 10rem; padding-inline: .5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .image-canvas-node { overflow: hidden; border: 1px solid var(--border); border-radius: 1rem; background: var(--card); box-shadow: var(--shadow-surface); transition: border-color 120ms, box-shadow 120ms; }
 .image-canvas-node[data-selected] { border-color: var(--ring); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ring) 35%, transparent); }
-.image-canvas-node-media { display: block; width: 100%; height: 16rem; overflow: hidden; padding: .5rem; background: var(--card); cursor: zoom-in; }
+.image-canvas-node-media { display: block; width: 100%; height: 12rem; overflow: hidden; padding: .5rem; background: var(--card); cursor: zoom-in; }
 .image-canvas-node-media > img, .image-canvas-node-media > div { border-radius: .625rem; }
 .image-canvas-node-media img { object-fit: contain; }
 .image-canvas-node-media:disabled { cursor: default; }
@@ -32,6 +32,7 @@
 .image-canvas-node-caption { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: .5rem; padding: .75rem; font-size: .875rem; }
 .image-canvas-node-caption > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .image-canvas-node-error { padding: 0 .75rem .75rem; color: var(--destructive); font-size: .75rem; overflow-wrap: anywhere; }
+.image-canvas-node-actions { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: 0 .5rem .5rem; }
 .image-canvas-text { display: flex; min-height: 10rem; align-items: flex-start; gap: .5rem; padding: 1rem; }
 .image-canvas-text svg { flex-shrink: 0; width: 1rem; height: 1rem; margin-top: .25rem; color: var(--muted-foreground); }
 .image-canvas-text p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.5; }
@@ -40,9 +41,7 @@
 .image-canvas-composer { width: calc(100% - 3rem); max-width: 60rem; flex-shrink: 0; margin: 1rem auto; padding: .5rem 1rem 1rem; border: 1px solid var(--border); border-radius: 1.5rem; background: var(--card); box-shadow: var(--shadow-float); }
 .image-canvas-composer[data-expanded='false'] { padding-bottom: .5rem; }
 .image-canvas-composer-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 500; }
-.image-canvas-prompt textarea { display: block; min-height: 4rem; max-height: 8rem; width: 100%; resize: vertical; padding: .5rem 0; border: 0; background: transparent; font: inherit; font-size: .875rem; line-height: 1.5; }
-.image-canvas-prompt textarea::placeholder { color: var(--muted-foreground); }
-.image-canvas-prompt textarea:focus-visible { outline: 2px solid var(--ring); outline-offset: .25rem; border-radius: .25rem; }
+.image-canvas-prompt { padding-block: .25rem; }
 .image-canvas-composer-controls { display: flex; min-width: 0; flex-wrap: wrap; align-items: flex-end; gap: .5rem; padding-top: .5rem; }
 .image-canvas-model-field { display: grid; gap: .25rem; flex: 1; min-width: 10rem; max-width: 18rem; }
 .image-canvas-composer-controls .image-canvas-model-select { width: 100%; }
@@ -68,6 +67,20 @@
 .image-canvas-confirm-prompt { max-height: 8rem; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.5; }
 .image-canvas-error { color: var(--destructive); font-size: .875rem; overflow-wrap: anywhere; }
 .image-canvas-file-name { overflow-wrap: anywhere; }
+.image-canvas-upload-preview { display: flex; height: 12rem; min-width: 0; align-items: center; justify-content: center; }
+.image-canvas-upload-preview img { max-width: 100%; height: 100%; object-fit: contain; }
+.image-canvas-assets { position: absolute; z-index: 8; top: 5rem; right: 1rem; display: flex; flex-direction: column; width: 16rem; max-width: calc(100% - 6rem); max-height: calc(100% - 10rem); padding: .5rem; border: 1px solid var(--border); border-radius: 1rem; background: var(--card); box-shadow: var(--shadow-float); }
+.image-canvas-assets > header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-left: .5rem; }
+.image-canvas-assets h2 { font-size: 1rem; line-height: 1.5; font-weight: 600; }
+.image-canvas-assets-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; min-height: 0; overflow-y: auto; padding: .5rem; }
+.image-canvas-assets-grid > article { min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: .75rem; }
+.image-canvas-assets-grid > article[data-highlighted] { border-color: var(--ring); }
+.image-canvas-asset-thumb { display: block; width: 100%; aspect-ratio: 4 / 3; overflow: hidden; padding: .25rem; }
+.image-canvas-asset-info { min-width: 0; padding: .25rem; }
+.image-canvas-asset-info > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: .25rem; font-size: .75rem; }
+.image-canvas-asset-info > div { display: flex; align-items: center; justify-content: space-between; gap: .25rem; }
+.image-canvas-assets > footer { display: flex; align-items: center; justify-content: space-between; gap: .25rem; padding-top: .5rem; }
+.image-canvas-assets-empty { display: flex; align-items: center; justify-content: center; gap: .5rem; padding: 1rem .5rem; color: var(--muted-foreground); font-size: .875rem; }
 .image-canvas-setup { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 1rem; min-height: 0; padding: 1.5rem; }
 .image-canvas-setup h1 { font-size: 1.25rem; font-weight: 600; }
 .creation-image-import { height: 16rem; min-width: 0; }
@@ -87,12 +100,12 @@
   .image-canvas-empty { display: none; }
   .image-canvas-tools { top: .5rem; left: .5rem; }
   .image-canvas-view-tools { right: .5rem; bottom: .5rem; }
+  .image-canvas-assets { top: .5rem; right: .5rem; width: 15rem; max-height: calc(100% - 5rem); }
   .image-canvas-selection-tools { top: .5rem; left: 4.5rem; right: .5rem; width: auto; max-width: none; transform: none; gap: 0; }
   .image-canvas-selection-tools > span { display: none; }
   .image-canvas-composer { width: calc(100% - 2rem); margin: .5rem auto; padding-inline: .75rem; border-radius: 1rem; }
   .image-canvas-composer-controls > [data-slot='button']:has(> span) { width: 100%; justify-content: space-between; }
   .image-canvas-composer-actions { display: grid; grid-template-columns: 1fr 1.25fr; width: 100%; margin-left: 0; }
   .image-canvas-model-field { max-width: none; }
-  .image-canvas-prompt textarea { font-size: 1rem; }
 }
 @media (prefers-reduced-motion: reduce) { .image-canvas-node { transition: none; } }

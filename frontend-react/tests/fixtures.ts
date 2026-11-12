@@ -1,4 +1,13 @@
-import type { Page } from '@playwright/test'
+import { expect, type Page } from '@playwright/test'
+
+export async function fillPrompt(page: Page, label: '画面描述' | '图片描述', value: string) {
+  await page.getByRole('button', { name: `展开编辑${label}`, exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: `编辑${label}`, exact: true })
+  await dialog.getByRole('textbox', { name: '提示词内容', exact: true }).fill(value)
+  await dialog.getByRole('button', { name: '应用提示词', exact: true }).click()
+  await expect(dialog).not.toBeVisible()
+  await expect(page.getByLabel(label, { exact: true })).toHaveValue(value)
+}
 
 export const fixtureUser = {
   id: 'usr_fixture',

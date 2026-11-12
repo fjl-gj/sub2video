@@ -4,38 +4,31 @@ import { mockApi } from './fixtures'
 async function geometry(page: Page) {
   return page.evaluate(() => {
     const section = document.querySelector('.prompt-templates')!
-    const recent = document.querySelector('.creation-recent')!
     const rail = document.querySelector('.prompt-template-grid')!
     const scroll = document.querySelector('.workspace-scroll')!
     const bounds = section.getBoundingClientRect()
     return {
       sectionY: bounds.y,
       sectionHeight: bounds.height,
-      recentY: recent.getBoundingClientRect().y,
       railHeight: rail.getBoundingClientRect().height,
       outerScroll: scroll.scrollTop,
     }
   })
 }
 
-test('creation uses the content width and keeps templates beside recent tasks on desktop', async ({ page }) => {
+test('creation keeps a compact prompt and full-width templates without a recent task column', async ({ page }) => {
   await mockApi(page)
   await page.goto('/app/create')
   await expect(page.getByRole('button', { name: '创作偏好', exact: true })).toContainText('6 秒')
-  const viewport = page.viewportSize()!
   const composer = await page.locator('.creation-composer').boundingBox()
   const content = await page.locator('.creation-page').boundingBox()
   const templates = await page.locator('.prompt-templates').boundingBox()
-  const recent = await page.locator('.creation-recent').boundingBox()
   expect(composer!.width).toBeCloseTo(content!.width, 0)
-  expect(await page.locator('#prompt').evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(viewport.width >= 640 ? 192 : 160)
-  if (viewport.width >= 1280) {
-    expect(templates!.y).toBeCloseTo(recent!.y, 0)
-    expect(templates!.x + templates!.width + 24).toBeCloseTo(recent!.x, 0)
-    expect(templates!.width).toBeGreaterThan(recent!.width)
-  } else {
-    expect(recent!.y).toBeGreaterThanOrEqual(templates!.y + templates!.height)
-  }
+  expect(content!.width).toBeLessThanOrEqual(1120)
+  expect(await page.locator('#prompt').evaluate(element => element.getBoundingClientRect().height)).toBeLessThanOrEqual(128)
+  expect(templates!.width).toBeCloseTo(content!.width, 0)
+  expect(templates!.y).toBeGreaterThanOrEqual(composer!.y + composer!.height)
+  await expect(page.getByRole('heading', { name: '最近任务', exact: true })).not.toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
 
@@ -53,7 +46,6 @@ test('template filtering and rail navigation preserve section height and the out
     expect(after.sectionHeight).toBeCloseTo(baseline.sectionHeight, 0)
     expect(after.railHeight).toBeCloseTo(baseline.railHeight, 0)
     expect(after.outerScroll).toBeCloseTo(baseline.outerScroll, 0)
-    expect(after.recentY).toBeCloseTo(baseline.recentY, 0)
   }
   const right = page.getByRole('button', { name: '向右滚动模板', exact: true })
   await right.scrollIntoViewIfNeeded()

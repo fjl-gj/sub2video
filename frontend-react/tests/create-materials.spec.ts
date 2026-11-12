@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { fileURLToPath } from 'node:url'
-import { fixtureTask, mockApi } from './fixtures'
+import { fillPrompt, fixtureTask, mockApi } from './fixtures'
 
 const firstPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAkAgMAAABEYtQBAAAADFBMVEXV5e5kiZzz2aAAAACxpHrGAAAAhUlEQVR42rXOPQ6AIAyGYTHp4uTCJTwFR8CE7z4exdFwSsWWn3Y1diG8CU+Zpr8nm/ucDx2WfOqw5etzGFBn11IwH/PR/BFJ3x2gAwFBBQ9oBGBk7QQjqRMvQlXyJcRyxkYUxInExIMQZDtxCPJQCGBHXYZxQiNkYiPqNKIHmOBsIBsMgRsWcUzHXvysdwAAAABJRU5ErkJggg==', 'base64')
 const lastPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAEAAAAAkAgMAAABEYtQBAAAADFBMVEXq2cyaeWv57c8AAAAoOAvlAAAAhUlEQVR42rXOPQ6AIAyGYTHp4uTCJTwFR8CE7z4exdFwSsWWn3Y1diG8CU+Zpr8nm/ucDx2WfOqw5etzGFBn11IwH/PR/BFJ3x2gAwFBBQ9oBGBk7QQjqRMvQlXyJcRyxkYUxInExIMQZDtxCPJQCGBHXYZxQiNkYiPqNKIHmOBsIBsMgRsWcUzHXvysdwAAAABJRU5ErkJggg==', 'base64')
@@ -29,7 +29,7 @@ async function expectInlineMaterials(page: Page) {
     tools.boundingBox(),
     materials.boundingBox(),
     tools.getByRole('button', { name: '添加本地参考图片', exact: true }).boundingBox(),
-    tools.getByRole('button', { name: '引用资产素材', exact: true }).boundingBox(),
+    tools.getByRole('button', { name: '插入图片引用', exact: true }).boundingBox(),
   ])
   expect(row!.height).toBeCloseTo(44, 1)
   expect(stack!.height).toBeCloseTo(44, 1)
@@ -120,7 +120,7 @@ test('first-frame removal and replacement invalidate the quote without shifting 
     await page.setViewportSize(viewport)
     await expectInlineMaterials(page)
   }
-  await page.getByLabel('画面描述', { exact: true }).fill('首尾画面之间的连续变化')
+  await fillPrompt(page, '画面描述', '首尾画面之间的连续变化')
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeEnabled()
   const first = page.getByRole('button', { name: '预览首帧图片', exact: true })
@@ -196,9 +196,10 @@ test('an already open preview becomes read-only when another tab updates the dra
   await page.goto('/app/create')
   await readyMode(page, '多图参考')
   await page.getByLabel('添加参考图', { exact: true }).setInputFiles(picture('preserved.png'))
-  await page.getByLabel('画面描述', { exact: true }).fill('预览中的原草稿')
+  await fillPrompt(page, '画面描述', '预览中的原草稿')
   // Follow a real navigation path to finish saving before the second editor opens.
-  await page.getByRole('link', { name: '全部任务', exact: true }).click()
+  if ((page.viewportSize()?.width ?? 1440) < 768) await page.getByRole('button', { name: '展开或收起导航', exact: true }).click()
+  await page.getByRole('link', { name: '任务', exact: true }).click()
   await expect(page).toHaveURL(/\/app\/tasks$/)
   await page.goto('/app/create')
   await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('预览中的原草稿')
@@ -210,7 +211,7 @@ test('an already open preview becomes read-only when another tab updates the dra
     await page.getByRole('button', { name: '管理参考图片', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '图片预览', exact: true })
     await expect(dialog.getByRole('img', { name: 'preserved.png', exact: true })).toBeVisible()
-    await other.getByLabel('画面描述', { exact: true }).fill('另一页面保存的新草稿')
+    await fillPrompt(other, '画面描述', '另一页面保存的新草稿')
     await expect(dialog.getByRole('button', { name: '更换图片', exact: true })).toBeDisabled()
     await expect(dialog.getByRole('button', { name: '从资产选择', exact: true })).toBeDisabled()
     await expect(dialog.getByRole('button', { name: '移除参考图 1', exact: true })).toBeDisabled()
@@ -233,7 +234,7 @@ for (const mode of ['首尾帧', '多图参考'] as const) {
     } else {
       for (let i = 0; i < 4; i++) await page.getByLabel('添加参考图', { exact: true }).setInputFiles(picture(`reference-${i + 1}.png`, i % 2 ? lastPng : firstPng))
     }
-    await page.getByLabel('画面描述', { exact: true }).fill('清晨的海岸，镜头缓缓推近。')
+    await fillPrompt(page, '画面描述', '清晨的海岸，镜头缓缓推近。')
     await page.getByLabel('画面描述', { exact: true }).evaluate(element => element.blur())
     await page.evaluate(() => document.fonts.ready)
     const slug = firstLast ? 'first-last' : 'multi'
