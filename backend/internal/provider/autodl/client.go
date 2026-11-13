@@ -38,9 +38,10 @@ type QueryResult struct {
 // SubmitError records whether a provider submission may have crossed the
 // provider boundary. Transport failures, 5xx responses, and malformed success
 // responses remain uncertain and must be reconciled instead of refunded
-// automatically. Only failures proven to occur before a request is sent are
-// definite here. HTTP 4xx (including timeout/conflict) is not proof of rejection;
-// no provider rejection-code taxonomy has yet been verified for this adapter.
+// automatically. Local failures before sending and the narrowly observed
+// parameter-validation rejection below are definite. HTTP 4xx (including
+// timeout/conflict) is not proof of rejection; this is not a complete provider
+// rejection-code taxonomy.
 type SubmitError struct {
 	Err               error
 	Uncertain         bool
@@ -115,18 +116,25 @@ func (c *Client) Submit(ctx context.Context, workflowID string, body map[string]
 		return nil, &SubmitError{Err: fmt.Errorf("autodl submit read: %w", err), Uncertain: true}
 	}
 	var envelope struct {
-		Code string         `json:"code"`
-		Msg  string         `json:"msg"`
-		Data map[string]any `json:"data"`
+		Code   string         `json:"code"`
+		Msg    string         `json:"msg"`
+		Data   map[string]any `json:"data"`
+		TaskID any            `json:"task_id"`
+		ID     any            `json:"id"`
+		Status any            `json:"status"`
+		State  any            `json:"state"`
 	}
 	if err := json.Unmarshal(rawBody, &envelope); err != nil {
 		return nil, &SubmitError{Err: fmt.Errorf("autodl submit decode: %w body=%s", err, truncate(string(rawBody), 300)), Uncertain: true}
 	}
 	if res.StatusCode >= 300 || !strings.EqualFold(envelope.Code, "Success") {
 		providerRequestID, _ := envelope.Data["task_id"].(string)
+		providerRequestID = strings.TrimSpace(providerRequestID)
 		return nil, &SubmitError{
-			Err:               fmt.Errorf("autodl submit failed status=%d code=%s msg=%s", res.StatusCode, envelope.Code, envelope.Msg),
-			Uncertain:         true,
+			Err: fmt.Errorf("autodl submit failed status=%d code=%s msg=%s", res.StatusCode, envelope.Code, envelope.Msg),
+			Uncertain: !observedParameterRejection(res.StatusCode, envelope.Code,
+				envelope.TaskID, envelope.ID, envelope.Status, envelope.State,
+				envelope.Data["task_id"], envelope.Data["id"], envelope.Data["status"], envelope.Data["state"]),
 			ProviderRequestID: providerRequestID,
 		}
 	}
@@ -149,6 +157,25 @@ func (c *Client) Submit(ctx context.Context, workflowID string, body map[string]
 		return nil, &SubmitError{Err: errors.New("autodl submit missing task_id"), Uncertain: true}
 	}
 	return out, nil
+}
+
+// observedParameterRejection recognizes the confirmed HTTP 200 validation
+// rejection observed from this provider, without interpreting its message.
+// Any identifier, state, or unexpected field type keeps the result uncertain.
+func observedParameterRejection(status int, code string, acceptanceFields ...any) bool {
+	if status != http.StatusOK || code != "RequestParameterIsWrong" {
+		return false
+	}
+	for _, field := range acceptanceFields {
+		if field == nil {
+			continue
+		}
+		value, ok := field.(string)
+		if !ok || strings.TrimSpace(value) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // SubmitAPI is the provider API execution path. It intentionally shares the

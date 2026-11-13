@@ -562,6 +562,12 @@ VALUES ($1,'completed',$2,$3,'SUCCESS',$4::jsonb,$5)`, taskID, executionType, pr
 }
 
 func providerFailureCountsHealth(reason string) bool {
+	// This verified validation rejection is caused by the submitted parameters,
+	// not supplier availability. Keep the adapter/status/code boundary exact.
+	const parameterRejection = "autodl submit failed status=200 code=RequestParameterIsWrong msg="
+	if strings.HasPrefix(reason, parameterRejection) || strings.HasPrefix(reason, "管理员核对：供应商明确未受理，终止并退款："+parameterRejection) {
+		return false
+	}
 	for _, marker := range []string{"超时", "用户终止", "取消", "对象存储", "存储", "不支持", "适配器", "未验证"} {
 		if strings.Contains(reason, marker) {
 			return false

@@ -75,12 +75,12 @@ func (s *Store) ReconcileTaskSubmission(ctx context.Context, actorID int64, task
 		return nil, ErrReconciliationForbidden
 	}
 	var taskID int64
-	var status, upstreamStatus, supplierCode, requestID, executionMode string
+	var status, upstreamStatus, supplierCode, requestID, executionMode, originalReason string
 	var uncertain bool
 	var cost float64
-	err = tx.QueryRow(ctx, `SELECT id,status,upstream_status,submit_uncertain,supplier_code,provider_request_id,cost::float8,execution_mode
+	err = tx.QueryRow(ctx, `SELECT id,status,upstream_status,submit_uncertain,supplier_code,provider_request_id,cost::float8,execution_mode,fail_reason
 FROM generation_tasks WHERE public_id=$1 AND execution_mode IN ('provider','image_api') FOR UPDATE`, taskPublicID).
-		Scan(&taskID, &status, &upstreamStatus, &uncertain, &supplierCode, &requestID, &cost, &executionMode)
+		Scan(&taskID, &status, &upstreamStatus, &uncertain, &supplierCode, &requestID, &cost, &executionMode, &originalReason)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -139,7 +139,13 @@ ORDER BY id DESC LIMIT 1`, taskPublicID).Scan(&previous)
 		if requestID != "" && executionMode != "image_api" {
 			return nil, ErrReconciliationConflict
 		}
-		err = failTaskUpstreamTx(ctx, tx, taskID, "管理员核对：供应商明确未受理，终止并退款", "")
+		reason := "管理员核对：供应商明确未受理，终止并退款"
+		if strings.TrimSpace(originalReason) != "" {
+			// Preserve the receipt for operator diagnostics and the existing
+			// supplier-health classification instead of treating all refunds alike.
+			reason += "：" + originalReason
+		}
+		err = failTaskUpstreamTx(ctx, tx, taskID, reason, "")
 		if err == nil {
 			_, err = tx.Exec(ctx, `UPDATE generation_tasks SET submit_uncertain=FALSE,claim_token='',updated_at=NOW() WHERE id=$1`, taskID)
 		}

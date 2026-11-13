@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -144,5 +145,71 @@ func TestProviderKnownAcceptedIDCannotBeRefundedAsUnacceptedIntegration(t *testi
 	input.UpstreamTaskID = "accepted-task"
 	if _, err := env.store.ReconcileTaskSubmission(env.ctx, admin.ID, result.Task.ID, input); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestProviderParameterRejectionReconciliationPreservesSupplierHealthIntegration(t *testing.T) {
+	env := openIntegrationStore(t)
+	admin, result, id, token := reconciliationFixture(t, env)
+	var routeID string
+	var legacyOfferingID int64
+	if err := env.pool.QueryRow(env.ctx, `SELECT task.supplier_route_id,COALESCE(execution.legacy_offering_id,0)
+FROM generation_tasks task JOIN supplier_executions execution ON execution.public_id=task.supplier_route_id WHERE task.id=$1`, id).Scan(&routeID, &legacyOfferingID); err != nil {
+		t.Fatal(err)
+	}
+	// A customer parameter mistake must not become the third failure that
+	// disables an otherwise available offering, including its legacy mirror.
+	if _, err := env.pool.Exec(env.ctx, `UPDATE supplier_executions SET failure_count=2,health_status='degraded',enabled=TRUE WHERE public_id=$1`, routeID); err != nil {
+		t.Fatal(err)
+	}
+	if legacyOfferingID != 0 {
+		if _, err := env.pool.Exec(env.ctx, `UPDATE supplier_offerings SET failure_count=2,health_status='degraded',enabled=TRUE WHERE id=$1`, legacyOfferingID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	healthSnapshot := func() string {
+		t.Helper()
+		var snapshot string
+		if err := env.pool.QueryRow(env.ctx, `SELECT jsonb_build_object(
+'execution',(SELECT jsonb_build_object('failures',failure_count,'health',health_status,'enabled',enabled) FROM supplier_executions WHERE public_id=$1),
+'offering',(SELECT jsonb_build_object('failures',failure_count,'health',health_status,'enabled',enabled) FROM supplier_offerings WHERE id=$2))::text`, routeID, legacyOfferingID).Scan(&snapshot); err != nil {
+			t.Fatal(err)
+		}
+		return snapshot
+	}
+	beforeHealth := healthSnapshot()
+	const originalReason = "autodl submit failed status=200 code=RequestParameterIsWrong msg=参数 prompt 中引用了 <Audio 7>，但本工作流最多支持 3 个音频"
+	if err := env.store.MarkTaskSubmissionUnknown(env.ctx, id, originalReason, token); err != nil {
+		t.Fatal(err)
+	}
+	input := TaskReconciliationInput{Action: "refund", Evidence: "已核对提交回执为参数错误且没有任何上游任务编号，确认未受理", Confirmed: true}
+	out, err := env.store.ReconcileTaskSubmission(env.ctx, admin.ID, result.Task.ID, input)
+	if err != nil || out.AlreadyResolved || out.Refund != result.Task.Cost {
+		t.Fatalf("refund=%+v err=%v", out, err)
+	}
+	out, err = env.store.ReconcileTaskSubmission(env.ctx, admin.ID, result.Task.ID, input)
+	if err != nil || !out.AlreadyResolved {
+		t.Fatalf("refund replay=%+v err=%v", out, err)
+	}
+	if afterHealth := healthSnapshot(); afterHealth != beforeHealth {
+		t.Fatalf("customer parameter rejection changed supplier health: before=%s after=%s", beforeHealth, afterHealth)
+	}
+	var balance float64
+	var refunds, audits, reconciledEvents int
+	var status, reason, orderStatus string
+	var uncertain bool
+	if err := env.pool.QueryRow(env.ctx, `SELECT w.balance::float8,t.status,t.fail_reason,t.submit_uncertain,
+(SELECT COUNT(*) FROM wallet_ledger WHERE ref_id=t.public_id AND type='task_refund'),
+(SELECT COUNT(*) FROM admin_audit_logs WHERE target_id=t.public_id AND action='task.reconcile'),
+(SELECT COUNT(*) FROM provider_task_events WHERE task_id=t.id AND event_type='reconciled'),
+(SELECT status FROM consumption_orders WHERE task_id=t.id)
+FROM generation_tasks t JOIN wallets w ON w.user_id=t.user_id WHERE t.id=$1`, id).Scan(&balance, &status, &reason, &uncertain, &refunds, &audits, &reconciledEvents, &orderStatus); err != nil {
+		t.Fatal(err)
+	}
+	if balance != 100 || status != "failed" || uncertain || refunds != 1 || audits != 1 || reconciledEvents != 1 || orderStatus != "refunded" {
+		t.Fatalf("balance=%v status=%s uncertain=%v refunds=%d audits=%d events=%d order=%s", balance, status, uncertain, refunds, audits, reconciledEvents, orderStatus)
+	}
+	if !strings.HasPrefix(reason, "管理员核对：供应商明确未受理，终止并退款：") || !strings.HasSuffix(reason, originalReason) {
+		t.Fatalf("original rejection receipt lost after reconciliation: %s", reason)
 	}
 }
