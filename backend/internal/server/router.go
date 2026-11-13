@@ -116,6 +116,8 @@ func NewRouter(cfg config.Config, st *store.Store, authSvc *auth.Service, mailSv
 				admin.GET("/customers", adminH.ListCustomers)
 				admin.GET("/image-settings", adminH.GetImageSettings)
 				admin.PUT("/image-settings", adminH.SaveImageSettings)
+				admin.GET("/video-pricing", adminH.GetVideoPricing)
+				admin.PUT("/video-pricing", adminH.SaveVideoPricing)
 				admin.POST("/customers", adminH.CreateCustomer)
 				admin.PATCH("/customers/:id", adminH.UpdateCustomer)
 				admin.POST("/customers/:id/reset-password", adminH.ResetCustomerPassword)

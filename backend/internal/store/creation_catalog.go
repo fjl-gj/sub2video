@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -114,14 +115,20 @@ type DirectRouteRequest struct {
 // ResolvedRoute is an internal route selected from API and workflow
 // executions. Never serialize this type directly to a client response.
 type ResolvedRoute struct {
-	Mode          *CreationMode
-	Model         *CreationCatalogModel
-	Offering      *SupplierOffering
-	CostRuleID    string
-	CostVersion   string
-	CostPerSecond float64
-	Retail        *RetailPriceRule
-	Total         float64
+	Mode             *CreationMode
+	Model            *CreationCatalogModel
+	Offering         *SupplierOffering
+	CostRuleID       string
+	CostVersion      string
+	CostPerSecond    float64
+	Retail           *RetailPriceRule
+	Total            float64
+	PricingTime      time.Time
+	CostPeriod       string
+	PricingMode      string
+	Multiplier       float64
+	MultiplierSource string
+	PricingRevision  int64
 }
 
 type RetailPriceRule struct {
@@ -187,9 +194,13 @@ func (s *Store) ListClientCreationCatalog(ctx context.Context) (*CreationCatalog
 // with direct routing. A non-empty fallback is an internal credential hint;
 // it is never serialized to the client or exposed in the catalog DTO.
 func (s *Store) ListClientCreationCatalogWithFallback(ctx context.Context, tokenFallback string) (*CreationCatalog, error) {
+	s, err := s.withVideoPricing(ctx)
+	if err != nil {
+		return nil, err
+	}
 	tokenFallback = strings.TrimSpace(tokenFallback)
 	catalog := &CreationCatalog{}
-	rows, err := s.Pool.Query(ctx, `
+	rows, err := s.routeDB().Query(ctx, `
 SELECT public_id, code, name, description, status, sort_order
 FROM creation_modes WHERE status='published' ORDER BY sort_order, code`)
 	if err != nil {
@@ -205,7 +216,7 @@ FROM creation_modes WHERE status='published' ORDER BY sort_order, code`)
 	}
 	rows.Close()
 
-	rows, err = s.Pool.Query(ctx, `
+	rows, err = s.routeDB().Query(ctx, `
 SELECT DISTINCT c.public_id, c.code, c.name, c.description, c.enabled, c.sort_order
 FROM carriers c
 JOIN models m ON m.carrier_id=c.id AND m.enabled
@@ -220,17 +231,20 @@ JOIN supplier_executions execution ON execution.binding_id=binding.id AND execut
 JOIN suppliers s ON s.id=binding.supplier_id AND s.enabled
   AND s.status NOT IN ('disabled', 'unavailable', 'degraded')
   AND (s.token_encrypted <> '' OR ($1 <> '' AND lower(s.code)='autodl'))
-JOIN retail_price_rules r ON r.model_id IS NULL AND r.mode_id=p.mode_id AND r.status='active'
-  AND (r.effective_from IS NULL OR r.effective_from <= NOW())
-  AND (r.effective_to IS NULL OR r.effective_to > NOW())
-  AND execution.resolutions ? r.resolution
-  AND (NOT r.generate_audio OR execution.supports_generated_audio)
 JOIN supplier_cost_rules cost ON cost.execution_id=execution.id AND cost.status='active'
-  AND cost.resolution=r.resolution AND cost.generate_audio=r.generate_audio
-  AND (cost.effective_from IS NULL OR cost.effective_from <= NOW())
-  AND (cost.effective_to IS NULL OR cost.effective_to > NOW())
-WHERE c.enabled
-ORDER BY c.sort_order, c.code`, tokenFallback)
+  AND cost.currency='CNY'
+  AND cost.price_per_sec_peak BETWEEN 0 AND 99999999.9999
+  AND cost.price_per_sec_offpeak BETWEEN 0 AND 99999999.9999
+  AND execution.resolutions ? cost.resolution
+  AND (NOT cost.generate_audio OR execution.supports_generated_audio)
+  AND (cost.effective_from IS NULL OR cost.effective_from <= $3)
+  AND (cost.effective_to IS NULL OR cost.effective_to > $3)
+LEFT JOIN retail_price_rules r ON r.model_id IS NULL AND r.mode_id=p.mode_id AND r.status='active'
+  AND r.resolution=cost.resolution AND r.generate_audio=cost.generate_audio
+  AND (r.effective_from IS NULL OR r.effective_from <= $3)
+  AND (r.effective_to IS NULL OR r.effective_to > $3)
+WHERE c.enabled AND ($2::boolean OR r.id IS NOT NULL)
+ORDER BY c.sort_order, c.code`, tokenFallback, s.videoPricing.Settings.Enabled, s.videoPricing.Time)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +258,7 @@ ORDER BY c.sort_order, c.code`, tokenFallback)
 	}
 	rows.Close()
 
-	rows, err = s.Pool.Query(ctx, `
+	rows, err = s.routeDB().Query(ctx, `
 SELECT m.public_id, c.public_id, c.code, c.name, m.code, m.name, m.description,
        array_agg(DISTINCT mode.code ORDER BY mode.code)
 FROM models m
@@ -260,18 +274,21 @@ JOIN supplier_executions execution ON execution.binding_id=binding.id AND execut
 JOIN suppliers supplier ON supplier.id=binding.supplier_id AND supplier.enabled
   AND supplier.status NOT IN ('disabled', 'unavailable', 'degraded')
   AND (supplier.token_encrypted <> '' OR ($1 <> '' AND lower(supplier.code)='autodl'))
-JOIN retail_price_rules retail ON retail.model_id IS NULL AND retail.mode_id=mode.id AND retail.status='active'
-  AND (retail.effective_from IS NULL OR retail.effective_from <= NOW())
-  AND (retail.effective_to IS NULL OR retail.effective_to > NOW())
-  AND execution.resolutions ? retail.resolution
-  AND (NOT retail.generate_audio OR execution.supports_generated_audio)
 JOIN supplier_cost_rules cost ON cost.execution_id=execution.id AND cost.status='active'
-  AND cost.resolution=retail.resolution AND cost.generate_audio=retail.generate_audio
-  AND (cost.effective_from IS NULL OR cost.effective_from <= NOW())
-  AND (cost.effective_to IS NULL OR cost.effective_to > NOW())
-WHERE m.enabled
+  AND cost.currency='CNY'
+  AND cost.price_per_sec_peak BETWEEN 0 AND 99999999.9999
+  AND cost.price_per_sec_offpeak BETWEEN 0 AND 99999999.9999
+  AND execution.resolutions ? cost.resolution
+  AND (NOT cost.generate_audio OR execution.supports_generated_audio)
+  AND (cost.effective_from IS NULL OR cost.effective_from <= $3)
+  AND (cost.effective_to IS NULL OR cost.effective_to > $3)
+LEFT JOIN retail_price_rules retail ON retail.model_id IS NULL AND retail.mode_id=mode.id AND retail.status='active'
+  AND retail.resolution=cost.resolution AND retail.generate_audio=cost.generate_audio
+  AND (retail.effective_from IS NULL OR retail.effective_from <= $3)
+  AND (retail.effective_to IS NULL OR retail.effective_to > $3)
+WHERE m.enabled AND ($2::boolean OR retail.id IS NOT NULL)
 GROUP BY m.public_id, c.public_id, c.code, c.name, m.code, m.name, m.description, m.sort_order
-ORDER BY c.code, m.sort_order, m.code`, tokenFallback)
+ORDER BY c.code, m.sort_order, m.code`, tokenFallback, s.videoPricing.Settings.Enabled, s.videoPricing.Time)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +300,43 @@ ORDER BY c.code, m.sort_order, m.code`, tokenFallback)
 		}
 		catalog.Models = append(catalog.Models, item)
 	}
-	return catalog, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if s.videoPricing.Settings.Enabled {
+		models := make([]CreationCatalogModel, 0, len(catalog.Models))
+		carriers := make(map[string]bool)
+		for _, model := range catalog.Models {
+			modes := make([]string, 0, len(model.Modes))
+			for _, mode := range catalog.Modes {
+				if !includes(model.Modes, mode.Code) {
+					continue
+				}
+				available, e := s.hasAnyBillableVideoExecution(ctx, mode.ID, model.ID, tokenFallback)
+				if e != nil {
+					return nil, e
+				}
+				if available {
+					modes = append(modes, mode.Code)
+				}
+			}
+			if len(modes) > 0 {
+				model.Modes = modes
+				models = append(models, model)
+				carriers[model.CarrierID] = true
+			}
+		}
+		catalog.Models = models
+		filteredCarriers := make([]Carrier, 0, len(catalog.Carriers))
+		for _, carrier := range catalog.Carriers {
+			if carriers[carrier.ID] {
+				filteredCarriers = append(filteredCarriers, carrier)
+			}
+		}
+		catalog.Carriers = filteredCarriers
+	}
+	return catalog, nil
 }
 
 func (s *Store) ResolveCreationOptions(ctx context.Context, modeID, modelID string) (*CreationOptions, error) {
@@ -294,6 +347,10 @@ func (s *Store) ResolveCreationOptions(ctx context.Context, modeID, modelID stri
 // fallback as direct estimate/submission routing. The returned options remain
 // client-safe capability data only.
 func (s *Store) ResolveCreationOptionsWithFallback(ctx context.Context, modeID, modelID, tokenFallback string) (*CreationOptions, error) {
+	s, err := s.withVideoPricing(ctx)
+	if err != nil {
+		return nil, err
+	}
 	mode, err := s.getCreationMode(ctx, modeID)
 	if err != nil {
 		return nil, err
@@ -504,6 +561,10 @@ func (s *Store) recommendedModelIDs(ctx context.Context, modeID string) ([]strin
 }
 
 func (s *Store) recommendedModelIDsWithFallback(ctx context.Context, modeID, tokenFallback string) ([]string, error) {
+	s, err := s.withVideoPricing(ctx)
+	if err != nil {
+		return nil, err
+	}
 	tokenFallback = strings.TrimSpace(tokenFallback)
 	rows, err := s.routeDB().Query(ctx, `
 SELECT m.public_id
@@ -522,29 +583,27 @@ WHERE p.mode_id=(SELECT id FROM creation_modes WHERE public_id=$1 AND status='pu
       AND (supplier.token_encrypted <> '' OR (LOWER(supplier.code)='autodl' AND $2 <> ''))
     JOIN supplier_cost_rules cost ON cost.execution_id=execution.id
       AND cost.status='active'
-      AND (cost.effective_from IS NULL OR cost.effective_from <= NOW())
-      AND (cost.effective_to IS NULL OR cost.effective_to > NOW())
-    JOIN retail_price_rules retail ON retail.mode_id=execution.mode_id AND retail.model_id IS NULL
+	      AND cost.currency='CNY'
+	      AND cost.price_per_sec_peak BETWEEN 0 AND 99999999.9999
+	      AND cost.price_per_sec_offpeak BETWEEN 0 AND 99999999.9999
+	      AND (cost.effective_from IS NULL OR cost.effective_from <= $4)
+	      AND (cost.effective_to IS NULL OR cost.effective_to > $4)
+	      AND execution.resolutions ? cost.resolution
+	      AND (NOT cost.generate_audio OR execution.supports_generated_audio)
+	    LEFT JOIN retail_price_rules retail ON retail.mode_id=execution.mode_id AND retail.model_id IS NULL
       AND retail.resolution=cost.resolution AND retail.generate_audio=cost.generate_audio
       AND retail.status='active'
-      AND (retail.effective_from IS NULL OR retail.effective_from <= NOW())
-      AND (retail.effective_to IS NULL OR retail.effective_to > NOW())
-      AND execution.resolutions ? retail.resolution
-      AND (NOT retail.generate_audio OR execution.supports_generated_audio)
+	      AND (retail.effective_from IS NULL OR retail.effective_from <= $4)
+	      AND (retail.effective_to IS NULL OR retail.effective_to > $4)
     WHERE execution.mode_id=p.mode_id
+	      AND ($3::boolean OR retail.id IS NOT NULL)
       AND execution.enabled AND execution.health_status NOT IN ('degraded', 'unavailable')
       AND execution.quota_status NOT IN ('unavailable', 'exhausted')
       AND execution.execution_type='workflow'
       AND execution.adapter_code='autodl_h3_v1'
   )
-  AND EXISTS (
-    SELECT 1 FROM retail_price_rules retail
-    WHERE retail.mode_id=p.mode_id AND retail.model_id IS NULL AND retail.status='active'
-      AND (retail.effective_from IS NULL OR retail.effective_from <= NOW())
-      AND (retail.effective_to IS NULL OR retail.effective_to > NOW())
-  )
 GROUP BY m.public_id
-ORDER BY MIN(p.recommendation_rank), m.public_id`, modeID, tokenFallback)
+ORDER BY MIN(p.recommendation_rank), m.public_id`, modeID, tokenFallback, s.videoPricing.Settings.Enabled, s.videoPricing.Time)
 	if err != nil {
 		return nil, err
 	}
@@ -557,7 +616,24 @@ ORDER BY MIN(p.recommendation_rank), m.public_id`, modeID, tokenFallback)
 		}
 		ids = append(ids, id)
 	}
-	return ids, rows.Err()
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if s.videoPricing.Settings.Enabled {
+		filtered := make([]string, 0, len(ids))
+		for _, id := range ids {
+			available, err := s.hasAnyBillableVideoExecution(ctx, modeID, id, tokenFallback)
+			if err != nil {
+				return nil, err
+			}
+			if available {
+				filtered = append(filtered, id)
+			}
+		}
+		ids = filtered
+	}
+	return ids, nil
 }
 
 // GetSupplierOfferingExecution returns the supply configuration locked onto a task.
@@ -654,24 +730,43 @@ func offeringMatches(offering SupplierOffering, in DirectRouteRequest) bool {
 // hasBillableOfferingPair keeps the catalog from advertising a resolution that
 // cannot be both procured and sold for the selected mode and model.
 func (s *Store) hasBillableOfferingPair(ctx context.Context, modeID, modelID, offeringID, resolution string, generateAudio bool) (bool, error) {
+	s, err := s.withVideoPricing(ctx)
+	if err != nil {
+		return false, err
+	}
 	var available bool
-	err := s.routeDB().QueryRow(ctx, `
+	err = s.routeDB().QueryRow(ctx, `
 SELECT EXISTS(
   SELECT 1
   FROM supplier_cost_rules cost
 	JOIN supplier_executions execution ON execution.id=cost.execution_id
 	JOIN supplier_model_bindings binding ON binding.id=execution.binding_id
 	JOIN models model ON model.id=binding.model_id AND model.public_id=$2
-  JOIN retail_price_rules retail ON retail.mode_id=(SELECT id FROM creation_modes WHERE public_id=$1)
+  LEFT JOIN retail_price_rules retail ON retail.mode_id=execution.mode_id
     AND retail.model_id IS NULL
     AND retail.resolution=$4 AND retail.generate_audio=$5
-	WHERE execution.public_id=$3 AND execution.mode_id=retail.mode_id
+    AND retail.status='active' AND (retail.effective_from IS NULL OR retail.effective_from <= $7)
+    AND (retail.effective_to IS NULL OR retail.effective_to > $7)
+	WHERE execution.public_id=$3 AND execution.mode_id=(SELECT id FROM creation_modes WHERE public_id=$1)
     AND cost.resolution=$4 AND cost.generate_audio=$5
-    AND cost.status='active' AND (cost.effective_from IS NULL OR cost.effective_from <= NOW())
-    AND (cost.effective_to IS NULL OR cost.effective_to > NOW())
-    AND retail.status='active' AND (retail.effective_from IS NULL OR retail.effective_from <= NOW())
-    AND (retail.effective_to IS NULL OR retail.effective_to > NOW())
-)`, modeID, modelID, offeringID, resolution, generateAudio).Scan(&available)
+    AND cost.currency='CNY'
+    AND cost.price_per_sec_peak BETWEEN 0 AND 99999999.9999
+    AND cost.price_per_sec_offpeak BETWEEN 0 AND 99999999.9999
+    AND cost.status='active' AND (cost.effective_from IS NULL OR cost.effective_from <= $7)
+    AND (cost.effective_to IS NULL OR cost.effective_to > $7)
+    AND ($6::boolean OR retail.id IS NOT NULL)
+)`, modeID, modelID, offeringID, resolution, generateAudio, s.videoPricing.Settings.Enabled, s.videoPricing.Time).Scan(&available)
+	if err == nil && available && s.videoPricing.Settings.Enabled {
+		cost, _, _, costErr := s.findSupplierCost(ctx, offeringID, resolution, generateAudio)
+		if errors.Is(costErr, errSupplierCostUnavailable) {
+			return false, nil
+		}
+		if costErr != nil {
+			return false, costErr
+		}
+		multiplier, _ := s.videoPricing.Settings.multiplierFor(modelID)
+		_, available = videoUnitPrice(cost, multiplier)
+	}
 	return available, err
 }
 
@@ -687,9 +782,16 @@ func (s *Store) CheapestAvailableRetailPrice(ctx context.Context) (float64, bool
 // token is intentionally limited to the configured AutoDL environment token;
 // it is never returned to the client.
 func (s *Store) CheapestAvailableRetailPriceWithFallback(ctx context.Context, tokenFallback string) (float64, bool, error) {
+	s, err := s.withVideoPricing(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	if s.videoPricing.Settings.Enabled {
+		return s.cheapestDynamicVideoPrice(ctx, tokenFallback)
+	}
 	tokenFallback = strings.TrimSpace(tokenFallback)
 	var price *float64
-	err := s.Pool.QueryRow(ctx, `
+	err = s.routeDB().QueryRow(ctx, `
 SELECT MIN(retail.price_per_sec::float8)
 FROM retail_price_rules retail
 JOIN creation_modes mode ON mode.id=retail.mode_id AND mode.status='published'
@@ -708,12 +810,15 @@ JOIN suppliers supplier ON supplier.id=binding.supplier_id AND supplier.enabled
   AND supplier.status NOT IN ('disabled', 'unavailable', 'degraded')
 	JOIN supplier_cost_rules cost ON cost.execution_id=execution.id AND cost.resolution=retail.resolution
   AND cost.generate_audio=retail.generate_audio AND cost.status='active'
-  AND (cost.effective_from IS NULL OR cost.effective_from <= NOW())
-  AND (cost.effective_to IS NULL OR cost.effective_to > NOW())
+  AND cost.currency='CNY'
+  AND cost.price_per_sec_peak BETWEEN 0 AND 99999999.9999
+  AND cost.price_per_sec_offpeak BETWEEN 0 AND 99999999.9999
+  AND (cost.effective_from IS NULL OR cost.effective_from <= $2)
+  AND (cost.effective_to IS NULL OR cost.effective_to > $2)
 WHERE retail.model_id IS NULL AND retail.status='active'
-  AND (retail.effective_from IS NULL OR retail.effective_from <= NOW())
-  AND (retail.effective_to IS NULL OR retail.effective_to > NOW())
-  AND (supplier.token_encrypted <> '' OR (LOWER(supplier.code)='autodl' AND $1 <> ''))`, tokenFallback).Scan(&price)
+  AND (retail.effective_from IS NULL OR retail.effective_from <= $2)
+  AND (retail.effective_to IS NULL OR retail.effective_to > $2)
+  AND (supplier.token_encrypted <> '' OR (LOWER(supplier.code)='autodl' AND $1 <> ''))`, tokenFallback, s.videoPricing.Time).Scan(&price)
 	if err != nil {
 		return 0, false, err
 	}
@@ -740,23 +845,29 @@ func (s *Store) findSupplierCost(ctx context.Context, offeringID, resolution str
 	var id, version string
 	var peak, off float64
 	var databaseNow time.Time
+	var currency string
+	var pricingTime any
+	if s.videoPricing != nil {
+		pricingTime = s.videoPricing.Time
+	}
 	err := s.routeDB().QueryRow(ctx, `
-SELECT public_id, version, price_per_sec_peak::float8, price_per_sec_offpeak::float8, NOW()
+SELECT public_id, version, price_per_sec_peak::float8, price_per_sec_offpeak::float8, currency, COALESCE($4::timestamptz,NOW())
 FROM supplier_cost_rules
 WHERE (execution_id=(SELECT id FROM supplier_executions WHERE public_id=$1)
        OR (execution_id IS NULL AND offering_id=(SELECT id FROM supplier_offerings WHERE public_id=$1)))
   AND resolution=$2 AND generate_audio=$3
-  AND status='active' AND (effective_from IS NULL OR effective_from <= NOW()) AND (effective_to IS NULL OR effective_to > NOW())
-ORDER BY updated_at DESC LIMIT 1`, offeringID, resolution, generateAudio).Scan(&id, &version, &peak, &off, &databaseNow)
+  AND status='active' AND (effective_from IS NULL OR effective_from <= COALESCE($4::timestamptz,NOW())) AND (effective_to IS NULL OR effective_to > COALESCE($4::timestamptz,NOW()))
+ORDER BY updated_at DESC LIMIT 1`, offeringID, resolution, generateAudio, pricingTime).Scan(&id, &version, &peak, &off, &currency, &databaseNow)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, "", "", errSupplierCostUnavailable
 	}
 	if err != nil {
 		return 0, "", "", err
 	}
-	loc, _ := time.LoadLocation("Asia/Shanghai")
-	hour := databaseNow.In(loc).Hour()
-	if hour >= 8 && hour < 24 {
+	if currency != "CNY" || math.IsNaN(peak) || math.IsNaN(off) || math.IsInf(peak, 0) || math.IsInf(off, 0) || peak < 0 || off < 0 {
+		return 0, "", "", errSupplierCostUnavailable
+	}
+	if videoCostPeriod(databaseNow) == "peak" {
 		return peak, id, version, nil
 	}
 	return off, id, version, nil

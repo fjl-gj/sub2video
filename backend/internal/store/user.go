@@ -17,7 +17,8 @@ type Store struct {
 	// A submission-scoped copy routes and validates materials/configuration
 	// through its transaction. Never set this on the shared Store used by
 	// handlers or workers; nested pool reads can exhaust the connection pool.
-	routeTx pgx.Tx
+	routeTx      pgx.Tx
+	videoPricing *videoPricingContext
 }
 
 type routeQuerier interface {

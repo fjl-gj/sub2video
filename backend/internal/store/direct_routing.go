@@ -22,6 +22,10 @@ func (s *Store) ResolveDirectRoute(ctx context.Context, in DirectRouteRequest) (
 	if strings.TrimSpace(in.Resolution) == "" || strings.TrimSpace(in.AspectRatio) == "" {
 		return nil, errors.New("请完整选择生成设置")
 	}
+	s, err := s.withVideoPricing(ctx)
+	if err != nil {
+		return nil, err
+	}
 	mode, err := s.getCreationMode(ctx, in.ModeID)
 	if errors.Is(err, ErrNotFound) {
 		return nil, errors.New("创作模式未开放")
@@ -56,9 +60,12 @@ func (s *Store) ResolveDirectRoute(ctx context.Context, in DirectRouteRequest) (
 	if !supported {
 		return nil, errors.New("该模型不支持当前创作模式")
 	}
-	retail, err := s.findDirectRetailPrice(ctx, mode.ID, in.Resolution, in.GenerateAudio)
-	if err != nil {
-		return nil, err
+	var retail *RetailPriceRule
+	if !s.videoPricing.Settings.Enabled {
+		retail, err = s.findDirectRetailPrice(ctx, mode.ID, in.Resolution, in.GenerateAudio)
+		if err != nil {
+			return nil, err
+		}
 	}
 	offerings, err := s.listDirectOfferingsWithFallback(ctx, mode.ID, model.ID, in.SupplierTokenFallback)
 	if err != nil {
@@ -89,11 +96,21 @@ func (s *Store) ResolveDirectRoute(ctx context.Context, in DirectRouteRequest) (
 	if selected == nil {
 		return nil, errors.New("当前参数暂无可用执行配置")
 	}
-	return &ResolvedRoute{
+	route := &ResolvedRoute{
 		Mode: mode, Model: model, Offering: selected,
 		CostRuleID: costID, CostVersion: costVersion, CostPerSecond: selectedCost,
-		Retail: retail, Total: roundCurrency(retail.PricePerSecond * float64(in.DurationSeconds)),
-	}, nil
+		Retail: retail, PricingTime: s.videoPricing.Time, CostPeriod: videoCostPeriod(s.videoPricing.Time),
+	}
+	if err = applyVideoPricing(route, s.videoPricing.Settings); err != nil {
+		return nil, err
+	}
+	route.Retail.Resolution, route.Retail.GenerateAudio = in.Resolution, in.GenerateAudio
+	if route.PricingMode == "cost_multiplier" {
+		route.Total = videoTotalPrice(route.Retail.PricePerSecond, in.DurationSeconds)
+	} else {
+		route.Total = roundCurrency(route.Retail.PricePerSecond * float64(in.DurationSeconds))
+	}
+	return route, nil
 }
 
 // roundCurrency keeps the public charge, wallet mutation, order amount and
@@ -190,15 +207,19 @@ ORDER BY e.priority, e.public_id`, modeID, modelID)
 
 func (s *Store) findDirectRetailPrice(ctx context.Context, modeID, resolution string, generateAudio bool) (*RetailPriceRule, error) {
 	var item RetailPriceRule
+	var pricingTime any
+	if s.videoPricing != nil {
+		pricingTime = s.videoPricing.Time
+	}
 	err := s.routeDB().QueryRow(ctx, `
 SELECT retail.public_id, mode.public_id, mode.code, mode.name, '', '', '', '',
        retail.resolution, retail.generate_audio, retail.name, retail.price_per_sec::float8, retail.version, retail.status
 FROM retail_price_rules retail
 JOIN creation_modes mode ON mode.id=retail.mode_id
 	WHERE mode.public_id=$1 AND retail.model_id IS NULL AND retail.resolution=$2 AND retail.generate_audio=$3
-  AND retail.status='active' AND (retail.effective_from IS NULL OR retail.effective_from <= NOW())
-  AND (retail.effective_to IS NULL OR retail.effective_to > NOW())
-ORDER BY (retail.model_id IS NULL) DESC, retail.updated_at DESC LIMIT 1`, modeID, resolution, generateAudio).Scan(
+  AND retail.status='active' AND (retail.effective_from IS NULL OR retail.effective_from <= COALESCE($4::timestamptz,NOW()))
+  AND (retail.effective_to IS NULL OR retail.effective_to > COALESCE($4::timestamptz,NOW()))
+ORDER BY (retail.model_id IS NULL) DESC, retail.updated_at DESC LIMIT 1`, modeID, resolution, generateAudio, pricingTime).Scan(
 		&item.ID, &item.ModeID, &item.ModeCode, &item.ModeName, &item.ModelID, &item.ModelCode, &item.ModelName, &item.CarrierName,
 		&item.Resolution, &item.GenerateAudio, &item.Name, &item.PricePerSecond, &item.Version, &item.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -219,6 +240,7 @@ type DirectTaskInput struct {
 	DirectorContext *DirectorContext
 	ProjectID       string
 	CanvasContext   *CanvasContext
+	ExpectedTotal   *float64
 	Preflight       func(context.Context, *Store, *ResolvedRoute) error
 }
 
@@ -292,6 +314,12 @@ WHERE o.user_id=$1 AND o.client_request_id=$2`, userID, requestID).Scan(
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
+	// Pricing edits and bulk procurement updates hold the matching exclusive
+	// lock, so a new order cannot combine an old multiplier with a new cost.
+	// Historical idempotency replays above do not depend on current pricing.
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock_shared(hashtext('sub2video:video-pricing'))`); err != nil {
+		return nil, err
+	}
 	var directorBoard *DirectorBoard
 	var directorIndex int
 	if in.DirectorContext != nil {
@@ -321,6 +349,9 @@ WHERE o.user_id=$1 AND o.client_request_id=$2`, userID, requestID).Scan(
 	routingStore.routeTx = tx
 	route, err := routingStore.ResolveDirectRoute(ctx, in.DirectRouteRequest)
 	if err != nil {
+		return nil, err
+	}
+	if err = validateVideoExpectedTotal(route, in.ExpectedTotal); err != nil {
 		return nil, err
 	}
 	constraints := creationSourceConstraints{ModeCode: route.Mode.Code, MinImages: route.Offering.MinImages, MaxImages: route.Offering.MaxImages}
@@ -371,6 +402,13 @@ WHERE o.user_id=$1 AND o.client_request_id=$2`, userID, requestID).Scan(
 	inputRaw, _ := json.Marshal(inputSnapshot)
 	retailSnapshot := map[string]any{"ruleId": route.Retail.ID, "version": route.Retail.Version, "pricePerSecond": route.Retail.PricePerSecond, "total": route.Total, "currency": "CNY"}
 	costSnapshot := map[string]any{"ruleId": route.CostRuleID, "version": route.CostVersion, "costPerSecond": route.CostPerSecond, "estimatedTotal": route.CostPerSecond * float64(in.DurationSeconds), "currency": "CNY"}
+	retailSnapshot["pricingMode"], retailSnapshot["pricingTime"], retailSnapshot["costPeriod"] = route.PricingMode, route.PricingTime, route.CostPeriod
+	costSnapshot["pricingTime"], costSnapshot["costPeriod"] = route.PricingTime, route.CostPeriod
+	if route.PricingMode == "cost_multiplier" {
+		retailSnapshot["multiplier"], retailSnapshot["multiplierSource"], retailSnapshot["pricingRevision"] = route.Multiplier, route.MultiplierSource, route.PricingRevision
+		retailSnapshot["modelId"], retailSnapshot["costRuleId"], retailSnapshot["costVersion"], retailSnapshot["costPerSecond"] = route.Model.ID, route.CostRuleID, route.CostVersion, route.CostPerSecond
+		retailSnapshot["unitPricePrecision"], retailSnapshot["totalPrecision"] = 4, 2
+	}
 	executionSnapshot := map[string]any{"offeringId": route.Offering.ID, "supplierCode": route.Offering.SupplierCode, "executionType": route.Offering.ExecutionType, "workflowCode": route.Offering.WorkflowCode, "apiModelCode": route.Offering.APIModelCode, "apiVersion": route.Offering.APIVersion, "upstreamWorkflowId": route.Offering.UpstreamWorkflowID, "adapterCode": route.Offering.AdapterCode, "parameterMapping": route.Offering.ParameterMapping}
 	retailRaw, _ := json.Marshal(retailSnapshot)
 	costRaw, _ := json.Marshal(costSnapshot)

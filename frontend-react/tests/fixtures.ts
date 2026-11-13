@@ -140,6 +140,8 @@ export async function mockApi(
           registrationEnabled: true,
         },
       })
+    if (path === '/admin/video-pricing' && route.request().method() === 'GET')
+      return route.fulfill({ json: { revision: 0, enabled: false, defaultMultiplier: 1.2, modelOverrides: [] } })
     if (path === '/client/wallet')
       return route.fulfill({ json: { balance: 256, products: [] } })
     if (path === '/client/wallet/transactions')

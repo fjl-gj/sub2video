@@ -148,6 +148,9 @@ func clientCreationError(err error) (int, string, string) {
 	if errors.Is(err, store.ErrTaskRemoved) {
 		return http.StatusConflict, "TASK_REMOVED", store.ErrTaskRemoved.Error()
 	}
+	if errors.Is(err, store.ErrVideoPriceChanged) {
+		return http.StatusConflict, "PRICE_CHANGED", store.ErrVideoPriceChanged.Error()
+	}
 	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrDirectorConflict) || errors.Is(err, store.ErrDirectorShotMissing) ||
 		errors.Is(err, store.ErrDirectorInvalid) || errors.Is(err, store.ErrDirectorReference) || errors.Is(err, store.ErrDirectorTask) || errors.Is(err, store.ErrDirectorSelection) {
 		return directorError(err)
@@ -249,6 +252,7 @@ func (h *ClientHandler) CreateTask(c *gin.Context) {
 		DirectorContext *store.DirectorContext `json:"directorContext,omitempty"`
 		ProjectID       string                 `json:"projectId,omitempty"`
 		CanvasContext   *store.CanvasContext   `json:"canvasContext,omitempty"`
+		ExpectedTotal   *float64               `json:"expectedTotal"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
@@ -278,6 +282,7 @@ func (h *ClientHandler) CreateTask(c *gin.Context) {
 		Title:           req.Title,
 		Prompt:          req.Prompt,
 		SourceMeta:      req.SourceMeta,
+		ExpectedTotal:   req.ExpectedTotal,
 		DirectorContext: req.DirectorContext, ProjectID: req.ProjectID, CanvasContext: req.CanvasContext,
 		Preflight: func(ctx context.Context, transactionStore *store.Store, route *store.ResolvedRoute) error {
 			if err := h.ensureCreationSupplier(ctx, transactionStore, route); err != nil {

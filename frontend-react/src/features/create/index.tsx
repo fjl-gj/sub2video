@@ -73,6 +73,7 @@ export default function CreatePage() {
   const [pending, setPending] = useState<Pending | null>(null)
   const [pendingError, setPendingError] = useState('')
   const [pendingReady, setPendingReady] = useState(false)
+  const estimateReady = !!estimate?.available && Number.isFinite(estimate.billing.estimatedTotal) && estimate.billing.estimatedTotal >= 0
   const [pickerIndex, setPickerIndex] = useState<number | null>(null)
   const [addingReferences, setAddingReferences] = useState(false)
   const search = new URLSearchParams(window.location.search)
@@ -144,13 +145,13 @@ export default function CreatePage() {
     if (generateAudio && draft.audio) meta.audio = { type: draft.audio instanceof File ? 'upload' : draft.audio.type, id: draft.audio instanceof File ? 'local-preview-audio' : draft.audio.id }
     return meta
   }
-  function parameters(): Omit<TaskPayload, 'title' | 'prompt'> {
+  function parameters(): Omit<TaskPayload, 'title' | 'prompt' | 'expectedTotal'> {
     return { ...(projectId ? { projectId } : {}), ...(canvasContext ? { canvasContext } : {}), modeId: mode!.id, modelId, durationSec: duration, resolution, aspectRatio: ratio, generateAudio, sourceMeta: sourceMeta() }
   }
   async function getEstimate() {
     if (!canEstimate || locked || referenceBusy.current) return
     const sequence = ++estimateSequence.current
-    setEstimating(true); setEstimateError('')
+    setEstimating(true); setEstimate(null); setEstimateError(''); setSubmitError('')
     try {
       const result = await api.post<Estimate>('/client/tasks/estimate', parameters())
       if (active.current && sequence === estimateSequence.current) setEstimate(result)
@@ -178,7 +179,7 @@ export default function CreatePage() {
         assertSession()
         if (persisted) { setPending(persisted); throw new Error('请先核对上次提交，避免创建重复任务。') }
         if (pending || pendingError) throw new Error('请先核对上次提交，避免创建重复任务。')
-        if (!estimate?.available || !canEstimate || !draft.prompt.trim()) throw new Error('请先准备素材、填写提示词并预估费用。')
+        if (!estimateReady || !estimate || estimating || !canEstimate || !draft.prompt.trim()) throw new Error('请先准备素材、填写提示词并预估费用。')
         const references: Source[] = []
         if (mode?.inputType !== 'text') for (const file of draft.images.filter((item): item is NonNullable<DraftImage> => !!item)) {
           if (!(file instanceof File)) { references.push({ type: file.type, id: file.id }); continue }
@@ -199,7 +200,7 @@ export default function CreatePage() {
             meta.audio = { type: 'upload', id: uploaded.id }
           } else meta.audio = { type: referenceAudio.type, id: referenceAudio.id }
         }
-        request = { requestId: requestId(), payload: { ...parameters(), title: draft.prompt.trim().slice(0, 36), prompt: draft.prompt.trim(), sourceMeta: meta } }
+        request = { requestId: requestId(), payload: { ...parameters(), expectedTotal: estimate.billing.estimatedTotal, title: draft.prompt.trim().slice(0, 36), prompt: draft.prompt.trim(), sourceMeta: meta } }
         await savePending(userId, request); setPending(request)
       }
       if (!request) throw new Error('没有可恢复的提交记录。')
@@ -219,6 +220,19 @@ export default function CreatePage() {
       }
       assertSession(); await navigate(returnContext ? { to: '/app/create/image', search: { project: returnContext.projectId, focusTask: result.task.id } } : { to: '/app/tasks/' + encodeURIComponent(result.task.id) })
     } catch (error) {
+      if (request && axios.isAxiosError(error) && error.response?.status === 409 && error.response.data?.code === 'PRICE_CHANGED') {
+        // This receipt guarantees no task was created. Never accept a replacement
+        // price or reuse the rejected request without a fresh explicit confirmation.
+        estimateSequence.current++
+        setEstimate(null); setEstimateError(''); setEstimating(false); setConfirm(false)
+        try {
+          await clearPending(userId, request.requestId)
+          assertSession()
+          setPending(null); setPendingError('')
+          setSubmitError('价格已变化，请重新预估费用并确认后再生成。')
+        } catch (cause) { if (getAuthSession().id === sessionId) setSubmitError(errorMessage(cause)) }
+        return
+      }
       if (request && axios.isAxiosError(error) && error.response?.status === 409 && error.response.data?.code === 'TASK_REMOVED') {
         try {
           await clearPending(userId, request.requestId)
@@ -389,7 +403,7 @@ export default function CreatePage() {
     </div>
     {catalog.error && <PageError error={catalog.error} retry={() => { void catalog.refetch() }} />}
     {(local.error || local.conflict) && <Alert><AlertTitle>{local.conflict ? '草稿已在其他页面更新' : '草稿暂未保留'}</AlertTitle><AlertDescription><p>{local.conflict ? '读取最新草稿后继续编辑，避免覆盖另一个页面的修改。' : local.error}</p><Button size="sm" variant="outline" onClick={() => { void local.reload() }}>读取最新草稿</Button></AlertDescription></Alert>}
-    {(pending || pendingError) && <Alert><AlertTitle>有一笔提交需要核对</AlertTitle><AlertDescription><p>{pendingError || '上次请求可能已经创建任务。使用原请求核对，不会重复扣费。'}</p><div className="flex flex-wrap gap-2">{pending && <Button size="sm" onClick={() => { void submit(true) }} disabled={submitting}>核对原请求</Button>}<Button size="sm" variant="outline" asChild><Link to="/app/tasks">查看任务</Link></Button></div></AlertDescription></Alert>}
+    {(pending || pendingError) && <Alert><AlertTitle>有一笔提交需要核对</AlertTitle><AlertDescription><p>{pendingError || (pending && pending.payload.expectedTotal === undefined ? '旧提交缺少确认金额。先核对原请求，未创建时需重新预估确认。' : '上次请求可能已经创建任务。使用原请求核对，不会重复扣费。')}</p><div className="flex flex-wrap gap-2">{pending && <Button size="sm" onClick={() => { void submit(true) }} disabled={submitting}>核对原请求</Button>}<Button size="sm" variant="outline" asChild><Link to="/app/tasks">查看任务</Link></Button></div></AlertDescription></Alert>}
 
     <section className="creation-composer" aria-label="镜头编辑器" aria-busy={catalog.isPending || options.isFetching || !local.ready || addingReferences}>
       <fieldset disabled={locked} className="creation-editor-fields" onDragOverCapture={event => { if ((event.target as Element).closest?.('.prompt-textarea') && event.dataTransfer.types.includes('Files')) event.preventDefault() }} onDropCapture={event => { if (!(event.target as Element).closest?.('.prompt-textarea') || !event.dataTransfer.types.includes('Files')) return; event.preventDefault(); event.stopPropagation(); void addReferenceImages(Array.from(event.dataTransfer.files)) }}>
@@ -416,7 +430,7 @@ export default function CreatePage() {
       {submitError && <p role="alert" className="creation-inline-error">{submitError}</p>}
       <div className="creation-submit-bar">
         <div className="creation-price" data-estimated={!!estimate}>{estimate && <span>预计费用</span>}<strong>{estimate ? '¥ ' + estimate.billing.estimatedTotal.toFixed(2) : '等待预估'}</strong></div>
-        <div className="creation-submit-actions"><Button variant="outline" size="lg" disabled={!canEstimate || estimating || locked} onClick={() => { void getEstimate() }}>{estimating ? <Loader2 className="animate-spin" /> : <RefreshCw />}预估费用</Button><Button size="lg" disabled={!canEstimate || !estimate?.available || !draft.prompt.trim() || locked || !!pending || !!pendingError} onClick={() => setConfirm(true)}>{submitting && <Loader2 className="animate-spin" />}生成视频<ArrowRight /></Button></div>
+        <div className="creation-submit-actions"><Button variant="outline" size="lg" disabled={!canEstimate || estimating || locked} onClick={() => { void getEstimate() }}>{estimating ? <Loader2 className="animate-spin" /> : <RefreshCw />}预估费用</Button><Button size="lg" disabled={!canEstimate || !estimateReady || estimating || !draft.prompt.trim() || locked || !!pending || !!pendingError} onClick={() => setConfirm(true)}>{submitting && <Loader2 className="animate-spin" />}生成视频<ArrowRight /></Button></div>
       </div>
     </section>
     <div className="creation-support">
@@ -430,6 +444,6 @@ export default function CreatePage() {
     }} onSelect={asset => { if (pickerIndex === null) return; changeMaterial(pickerIndex, asset); setPickerIndex(null) }} />
     <RestoreTask taskId={fromTask} blocked={locked || !!pending || !!pendingError || !catalog.data} onApply={applyOriginalTask} />
     <RestoreImageReference assetId={fromTask ? '' : fromImage} blocked={locked || !!pending || !!pendingError || !catalog.data || !modes.some(item => item.enabled && item.inputType === 'multi_image')} onApply={source => { const imageMode = modes.find(item => item.enabled && item.inputType === 'multi_image'); if (!imageMode) return; update({ projectId: incomingContext?.projectId || validContextId(search.get('project')) || projectId, canvasContext: incomingContext, modeId: imageMode.id, modelId: '', images: [source], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' }); setEstimate(null); toast.success('参考图片已带入，请检查提示词并重新预估。') }} />
-    <Dialog open={confirm} onOpenChange={setConfirm}><DialogContent><DialogHeader><DialogTitle>确认生成这个镜头？</DialogTitle><DialogDescription>预估 ¥ {estimate?.billing.estimatedTotal.toFixed(2)}。提交时按当时有效价格扣费，图片与音频将在此时上传。</DialogDescription></DialogHeader><p className="line-clamp-4 text-sm leading-7">{draft.prompt}</p>{local.conflict && <p role="alert" className="text-sm text-destructive">草稿已在其他页面更新，请返回编辑并读取最新草稿。</p>}<DialogFooter><Button variant="outline" onClick={() => setConfirm(false)}>继续编辑</Button><Button disabled={locked || !canEstimate || !estimate?.available || !draft.prompt.trim() || !!pending || !!pendingError} onClick={() => { void submit() }}>确认并生成</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={confirm} onOpenChange={setConfirm}><DialogContent><DialogHeader><DialogTitle>确认生成这个镜头？</DialogTitle><DialogDescription>确认金额 ¥ {estimate?.billing.estimatedTotal.toFixed(2)}。价格变化需重新预估确认，图片与音频将在提交时上传。</DialogDescription></DialogHeader><p className="line-clamp-4 text-sm leading-7">{draft.prompt}</p>{local.conflict && <p role="alert" className="text-sm text-destructive">草稿已在其他页面更新，请返回编辑并读取最新草稿。</p>}<DialogFooter><Button variant="outline" onClick={() => setConfirm(false)}>继续编辑</Button><Button disabled={locked || !canEstimate || !estimateReady || estimating || !draft.prompt.trim() || !!pending || !!pendingError} onClick={() => { void submit() }}>确认并生成</Button></DialogFooter></DialogContent></Dialog>
   </div>
 }

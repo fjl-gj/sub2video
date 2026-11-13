@@ -5,6 +5,11 @@
 .admin-section-title { font-size: 16px; font-weight: 600; line-height: 1.5; }
 .admin-hint { color: var(--muted-foreground); font-size: 12px; line-height: 1.5; }
 .admin-form { display: grid; gap: 24px; }
+.admin-video-models { display: grid; min-width: 0; }
+.admin-video-model { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 18rem); align-items: center; gap: 16px; padding-block: 16px; border-bottom: 1px solid var(--border); }
+.admin-video-model .admin-record-title { overflow-wrap: anywhere; }
+.admin-video-cost-preview { display: grid; gap: 4px; font-size: 12px; }
+@media (max-width: 639px) { .admin-video-model { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
 form.admin-form { width: 100%; max-width: 640px; }
 form.admin-form:has(> .admin-form-grid) { max-width: none; }
 .admin-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

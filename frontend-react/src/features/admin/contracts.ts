@@ -87,6 +87,7 @@ export type AdminOffering = {
 }
 export type AdminCost = { id: string; offeringId?: string; executionId?: string; resolution: string; generateAudio: boolean; peakPerSecond: number; offpeakPerSecond: number; currency: string; version?: string; status: string }
 export type AdminPrice = { id: string; modeId: string; modeName: string; resolution: string; generateAudio: boolean; name: string; pricePerSecond: number; version?: string; status: string }
+export type AdminVideoPricing = { revision: number; enabled: boolean; defaultMultiplier: number; modelOverrides: { modelId: string; multiplier: number }[] }
 export type StorageSettings = {
   storageProvider: string; cosSecretId: string; cosSecretIdConfigured?: boolean; cosBucket: string; cosRegion: string; cosUseIntranet: boolean; cosSecretKeyConfigured: boolean
   minioEndpoint: string; minioAccessKey: string; minioAccessKeyConfigured?: boolean; minioBucket: string; minioUseSsl: boolean; minioPublicBase: string; minioSecretKeyConfigured: boolean

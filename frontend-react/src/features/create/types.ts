@@ -39,6 +39,8 @@ export type AssetSource = { type: 'asset'; id: string; name: string; url: string
 export type UploadedSource = { type: 'upload'; id: string; name: string; url: string }
 export type DraftImage = File | AssetSource | UploadedSource | null
 export type TaskPayload = {
+  // Historical pending requests have no amount; replay them unchanged to reconcile.
+  expectedTotal?: number
   projectId?: string
   canvasContext?: { projectId: string; nodeId: string; sourceNodeId?: string; groupId?: string }
   modeId: string

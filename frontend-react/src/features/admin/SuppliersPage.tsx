@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ImageIcon, Pencil, Plus, Power, Server, SlidersHorizontal } from 'lucide-react'
+import { ImageIcon, Pencil, Plus, Power, Server, SlidersHorizontal, Video } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState, PageError, PageHeader } from '@/components/page-shell'
 import { Badge } from '@/components/ui/badge'
@@ -34,6 +34,7 @@ import {
 import type { AdminPage, AdminSupplier } from './contracts'
 import { SupplierConfiguration } from './supplier-configuration'
 import { PlatformConfiguration } from './catalog-management'
+import { VideoPricingDialog } from './video-pricing'
 import './admin.css'
 
 type SupplierForm = {
@@ -191,6 +192,7 @@ export function SuppliersPage() {
   const [toggleTarget, setToggleTarget] = useState<AdminSupplier | null>(null)
   const [configuring, setConfiguring] = useState<AdminSupplier | null>(null)
   const [platformOpen, setPlatformOpen] = useState(false)
+  const [videoPricingOpen, setVideoPricingOpen] = useState(false)
   const [platformTab, setPlatformTab] = useState<'models' | 'images'>('models')
   const query = useQuery({
     queryKey: ['admin', 'suppliers', page, keyword],
@@ -231,7 +233,7 @@ export function SuppliersPage() {
       <PageHeader
         title="供应商"
         actions={
-          <><Button variant='outline' onClick={() => openPlatform('images')}><ImageIcon />图片配置</Button><Button variant='outline' onClick={() => openPlatform('models')}><SlidersHorizontal />平台配置</Button><Button onClick={() => openEditor(null)}>
+          <><Button variant='outline' onClick={() => setVideoPricingOpen(true)}><Video />视频定价</Button><Button variant='outline' onClick={() => openPlatform('images')}><ImageIcon />图片配置</Button><Button variant='outline' onClick={() => openPlatform('models')}><SlidersHorizontal />平台配置</Button><Button onClick={() => openEditor(null)}>
             <Plus />
             添加供应商
           </Button></>
@@ -425,6 +427,7 @@ export function SuppliersPage() {
         </DialogContent>
       </Dialog>
       <PlatformConfiguration open={platformOpen} onOpenChange={setPlatformOpen} initialTab={platformTab} />
+      <VideoPricingDialog open={videoPricingOpen} onOpenChange={setVideoPricingOpen} />
     </section>
   )
 }

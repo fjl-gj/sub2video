@@ -389,19 +389,27 @@ func (s *Store) UpsertSupplierCostRule(ctx context.Context, in SupplierCostRule)
 		in.ID = NewPriceID()
 	}
 	in.Version = fmt.Sprintf("v%d", time.Now().UnixNano())
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('sub2video:video-pricing'))`); err != nil {
+		return nil, err
+	}
 	var executionInternalID, offeringInternalID int64
 	if in.ExecutionID != "" {
-		if err := s.Pool.QueryRow(ctx, `SELECT execution.id, COALESCE(execution.legacy_offering_id,0) FROM supplier_executions execution WHERE execution.public_id=$1`, in.ExecutionID).Scan(&executionInternalID, &offeringInternalID); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT execution.id, COALESCE(execution.legacy_offering_id,0) FROM supplier_executions execution WHERE execution.public_id=$1`, in.ExecutionID).Scan(&executionInternalID, &offeringInternalID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, ErrNotFound
 			}
 			return nil, err
 		}
 		if offeringInternalID > 0 {
-			_ = s.Pool.QueryRow(ctx, `SELECT public_id FROM supplier_offerings WHERE id=$1`, offeringInternalID).Scan(&in.OfferingID)
+			_ = tx.QueryRow(ctx, `SELECT public_id FROM supplier_offerings WHERE id=$1`, offeringInternalID).Scan(&in.OfferingID)
 		}
 	} else {
-		if err := s.Pool.QueryRow(ctx, `SELECT offering.id, COALESCE(execution.id,0), COALESCE(execution.public_id,'') FROM supplier_offerings offering LEFT JOIN supplier_executions execution ON execution.legacy_offering_id=offering.id WHERE offering.public_id=$1`, in.OfferingID).Scan(&offeringInternalID, &executionInternalID, &in.ExecutionID); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT offering.id, COALESCE(execution.id,0), COALESCE(execution.public_id,'') FROM supplier_offerings offering LEFT JOIN supplier_executions execution ON execution.legacy_offering_id=offering.id WHERE offering.public_id=$1`, in.OfferingID).Scan(&offeringInternalID, &executionInternalID, &in.ExecutionID); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, ErrNotFound
 			}
@@ -410,24 +418,26 @@ func (s *Store) UpsertSupplierCostRule(ctx context.Context, in SupplierCostRule)
 	}
 	var existingID string
 	if executionInternalID > 0 {
-		err := s.Pool.QueryRow(ctx, `SELECT public_id FROM supplier_cost_rules WHERE execution_id=$1 AND resolution=$2 AND generate_audio=$3`, executionInternalID, in.Resolution, in.GenerateAudio).Scan(&existingID)
+		err := tx.QueryRow(ctx, `SELECT public_id FROM supplier_cost_rules WHERE execution_id=$1 AND resolution=$2 AND generate_audio=$3`, executionInternalID, in.Resolution, in.GenerateAudio).Scan(&existingID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
 	} else {
-		err := s.Pool.QueryRow(ctx, `SELECT public_id FROM supplier_cost_rules WHERE offering_id=$1 AND resolution=$2 AND generate_audio=$3`, offeringInternalID, in.Resolution, in.GenerateAudio).Scan(&existingID)
+		err := tx.QueryRow(ctx, `SELECT public_id FROM supplier_cost_rules WHERE offering_id=$1 AND resolution=$2 AND generate_audio=$3`, offeringInternalID, in.Resolution, in.GenerateAudio).Scan(&existingID)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return nil, err
 		}
 	}
-	var err error
 	if existingID != "" {
-		_, err = s.Pool.Exec(ctx, `UPDATE supplier_cost_rules SET price_per_sec_peak=$1, price_per_sec_offpeak=$2, execution_id=NULLIF($3,0), currency=$4, version=$5, status=$6, updated_at=NOW() WHERE public_id=$7`, in.PeakPerSecond, in.OffpeakPerSecond, executionInternalID, in.Currency, in.Version, in.Status, existingID)
+		_, err = tx.Exec(ctx, `UPDATE supplier_cost_rules SET price_per_sec_peak=$1, price_per_sec_offpeak=$2, execution_id=NULLIF($3,0), currency=$4, version=$5, status=$6, updated_at=NOW() WHERE public_id=$7`, in.PeakPerSecond, in.OffpeakPerSecond, executionInternalID, in.Currency, in.Version, in.Status, existingID)
 		in.ID = existingID
 	} else {
-		_, err = s.Pool.Exec(ctx, `INSERT INTO supplier_cost_rules (public_id, offering_id, execution_id, resolution, generate_audio, price_per_sec_peak, price_per_sec_offpeak, currency, version, status) VALUES ($1, NULLIF($2,0), NULLIF($3,0), $4, $5, $6, $7, $8, $9, $10)`, in.ID, offeringInternalID, executionInternalID, in.Resolution, in.GenerateAudio, in.PeakPerSecond, in.OffpeakPerSecond, in.Currency, in.Version, in.Status)
+		_, err = tx.Exec(ctx, `INSERT INTO supplier_cost_rules (public_id, offering_id, execution_id, resolution, generate_audio, price_per_sec_peak, price_per_sec_offpeak, currency, version, status) VALUES ($1, NULLIF($2,0), NULLIF($3,0), $4, $5, $6, $7, $8, $9, $10)`, in.ID, offeringInternalID, executionInternalID, in.Resolution, in.GenerateAudio, in.PeakPerSecond, in.OffpeakPerSecond, in.Currency, in.Version, in.Status)
 	}
 	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	items, err := s.ListSupplierCostRules(ctx)

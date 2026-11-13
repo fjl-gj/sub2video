@@ -101,8 +101,9 @@ ON CONFLICT (supplier_id, model_id, mode_id, upstream_workflow_id) DO NOTHING`,
 			return fmt.Errorf("seed offering %s: %w", item.mode, err)
 		}
 		// Register U30 capabilities, but do not invent procurement or retail
-		// prices. It becomes routable once its real execution costs are configured;
-		// 960P also requires an explicit mode-level retail rule.
+		// prices. It becomes routable once its real execution costs are configured.
+		// Fixed pricing also requires a mode-level 960P retail rule; enabled
+		// cost-multiplier pricing derives the sale price from that real cost.
 		if item.workflow == "minimax_h3_zm_u30" {
 			continue
 		}
@@ -111,9 +112,9 @@ ON CONFLICT (supplier_id, model_id, mode_id, upstream_workflow_id) DO NOTHING`,
 			audioOptions = append(audioOptions, true)
 		}
 		for _, resolution := range item.resolutions {
-			peak, offpeak := 0.02, 0.01
+			peak, offpeak := 0.04, 0.03
 			if resolution == "768P" {
-				peak, offpeak = 0.03, 0.02
+				peak, offpeak = 0.05, 0.04
 			}
 			for _, generateAudio := range audioOptions {
 				// Startup seeds fill missing defaults only. Existing costs and
