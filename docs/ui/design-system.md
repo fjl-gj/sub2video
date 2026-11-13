@@ -96,6 +96,18 @@ baseline and do not override this revision.
   briefly: no refund, financial records and separately saved assets are retained.
   On phones, the empty asset state uses its component's own interior spacing;
   do not add a second outer padding block below the project list and filters.
+- The shared image asset picker browses existing project folders, with real
+  subfolder entries and a breadcrumb back to the project root. Start at the
+  longest common folder of eligible images to avoid an unnecessary wrapper level.
+  Ordinary browsing shows immediate folders and direct files; image search
+  covers the current folder and its descendants. Show each image's actual path
+  and a readable two-line filename. Derive folder counts from eligible images,
+  never infer content categories from filenames. Empty or incompatible-only
+  folders are absent from this image-only view. Project changes reset directory
+  and search state, and stale or failed results cannot be selected. Keep the
+  dialog frame and its project/search/navigation/footer controls stable while
+  only the asset body scrolls. AI-Image canvas imports retain their existing
+  image formats; video/image reference inputs retain their stricter formats.
 - Local upload pickers support multiple files. Project assets upload each file to
   the original project/directory in sequence, show batch progress, and retain
   successful files when others fail. Retry only the explicitly failed files;
