@@ -39,6 +39,7 @@ import type { ProjectList } from "@/features/library/types";
 import { downloadAsset, useAssetBlob } from "@/features/library/asset-media";
 import { TaskProgress, TaskStatus } from "./task-status";
 import { TaskKindBadge } from "./task-kind";
+import { TaskPromptPreview } from "./task-prompt-preview";
 import type { TaskDetail } from "./types";
 import "./tasks.css";
 
@@ -390,14 +391,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
                   </div>
                 ))}
               </dl>
-              {data.prompt && (
-                <div className="space-y-2 border-t pt-4">
-                  <h2 className="text-sm font-medium">画面描述</h2>
-                  <p className="whitespace-pre-wrap break-words text-sm leading-6 text-muted-foreground">
-                    {data.prompt}
-                  </p>
-                </div>
-              )}
+              <TaskPromptPreview key={id} prompt={data.prompt} />
             </aside>
           </div>
         </>

@@ -217,7 +217,16 @@ baseline and do not override this revision.
   four columns from 1280px, two from 768px and one below 768px. New filters/pages
   reset result scroll only when the replacement arrives; background refresh preserves
   the current position. Task detail gives the real player priority and a compact
-  parameter sidebar. Assets preserve the project/directory model, with custom
+  parameter sidebar. Long task prompts show a six-line preview without an inner
+  scrollbar. Only its explicit upper-right expand action opens a read-only prompt
+  dialog; clicking the preview itself does not open it. Keep the dialog heading
+  and close control fixed while its focusable text body owns vertical scrolling,
+  preserving the full original text, line breaks and long tokens without horizontal
+  overflow. Opening and closing preserves workspace scroll and returns focus to
+  the expand action. Task changes close the previous prompt dialog; successful
+  background status refreshes preserve its scroll. Apply this to image and video
+  task details without changing task or prompt data.
+  Assets preserve the project/directory model, with custom
   directory operations and project-wide search. Empty states are quiet and truthful.
   Status, page and search transitions retain the last task results until the
   replacement arrives. Keep count slots and filter borders mounted at the same

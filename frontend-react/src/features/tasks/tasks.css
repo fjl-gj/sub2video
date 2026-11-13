@@ -221,6 +221,12 @@
   text-align: right;
   overflow-wrap: anywhere;
 }
+.task-prompt { min-width: 0; padding-top: 1rem; border-top: 1px solid var(--border); }
+.task-prompt-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+.task-prompt-preview { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; color: var(--muted-foreground); font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-prompt-dialog[data-slot='dialog-content'] { display: flex; flex-direction: column; width: min(56rem, calc(100vw - 2rem)); max-width: 56rem; height: min(40rem, calc(100dvh - 2rem)); max-height: calc(100dvh - 2rem); overflow: hidden; }
+.task-prompt-body { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; font-size: 14px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.task-prompt-body:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 @media (max-width: 1100px) {
   .task-detail-layout {
     grid-template-columns: minmax(0, 1fr);
