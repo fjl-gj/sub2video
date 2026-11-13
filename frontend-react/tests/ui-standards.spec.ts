@@ -232,7 +232,7 @@ test('visual compact desktop navigation and mobile sheet keep icons reachable', 
   await expect(page.getByRole('heading', { name: '钱包', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '展开或收起导航', exact: true }).click()
   const links = page.locator('[data-sidebar="content"] a')
-  await expect(links).toHaveCount(4)
+  await expect(links).toHaveCount(5)
   const sidebar = page.locator('[data-sidebar="sidebar"]')
   const rail = page.locator('[data-slot="sidebar"]')
   if (mobile(page)) {
@@ -264,7 +264,7 @@ test('visual compact desktop navigation and mobile sheet keep icons reachable', 
       }),
     }
   })
-  expect(geometry.links).toHaveLength(4)
+  expect(geometry.links).toHaveLength(5)
   for (const { box, icon } of geometry.links) {
     const inner = geometry.inner
     expect(box.height).toBe(mobile(page) ? 44 : 40)

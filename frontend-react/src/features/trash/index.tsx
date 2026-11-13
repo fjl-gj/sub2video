@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Folder, ImageIcon, Loader2, RotateCcw, Settings2, Trash2, Video } from "lucide-react";
+import { Folder, ImageIcon, Loader2, RotateCcw, Settings2, Trash2, Video } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
 import { refreshAssetQueries } from "@/lib/asset-invalidation";
@@ -77,7 +76,6 @@ export function TrashPage() {
   const busy = restore.isPending || remove.isPending;
   return <div className="trash-page">
     <PageHeader title="回收站" description="项目和任务可在到期前恢复，到期后自动永久删除。删除不退款，财务流水保留。" actions={<>
-      <Button variant="ghost" asChild><Link to="/app/assets"><ArrowLeft />返回资产</Link></Button>
       <Button variant="outline" disabled={!settings.data || settings.isError} onClick={() => { saveSettings.reset(); setRetention(String(settings.data?.retentionDays ?? 30)); setSettingsOpen(true); }}><Settings2 />保留时间</Button>
     </>} />
     <div className="trash-toolbar">

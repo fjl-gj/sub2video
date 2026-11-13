@@ -7,6 +7,7 @@ import {
   FolderOpen,
   ListVideo,
   Wallet,
+  Trash2,
   Users,
   UserRound,
   Cable,
@@ -53,6 +54,7 @@ const clientNav = [
   { title: '创作', href: '/app/create', icon: Clapperboard },
   { title: '任务', href: '/app/tasks', icon: ListVideo },
   { title: '资产', href: '/app/assets', icon: FolderOpen },
+  { title: '回收站', href: '/app/trash', icon: Trash2 },
   { title: '钱包', href: '/app/wallet', icon: Wallet },
 ]
 const adminNav = [

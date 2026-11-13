@@ -35,7 +35,7 @@ baseline and do not override this revision.
   a permanent native horizontal track. Desktop templates show four compact cards
   across their own full-width row; the section heading uses one row when space allows.
 - The user clarified that “人物” meant **任务**. Client navigation has only
-  创作、任务、资产、钱包. Admin navigation has only 供应商、客户、任务.
+  创作、任务、资产、回收站、钱包. Admin navigation has only 供应商、客户、任务.
   The authorized AI-Image extension adds a creation mode inside 创作, beside
   AI-Video. Its project canvas occupies the available workspace below the same
   56px header; it is the explicit exception to the ordinary 1440px reading axis.
@@ -86,8 +86,12 @@ baseline and do not override this revision.
   explicit project selection may reveal its row within this viewport; background
   data refreshes preserve manual list scrolling. Keep metadata and actions
   compact, and stack row metadata on phones without horizontal overflow.
-  The default project cannot be removed. 回收站 is reached from assets, without
-  adding a main navigation entry. Completed/failed/cancelled task records can
+  The default project cannot be removed. 回收站 is an independent client sidebar
+  entry between 资产 and 钱包, shared by expanded/collapsed desktop navigation
+  and the phone menu. Its route is /app/trash with its own active state and
+  breadcrumb. Remove the duplicate asset-page entry and the trash page's
+  asset-parent back action; it contains removed projects and tasks across the
+  workspace. Completed/failed/cancelled task records can
   enter it after confirmation; active or uncertain tasks cannot. Projects with
   active task dependencies remain protected. Trash has type filters, restore,
   and a separate permanent-delete confirmation with an acknowledgement checkbox.

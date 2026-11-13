@@ -96,10 +96,11 @@ for (const mode of ["reject", "malformed"] as const) test(`project ${mode} respo
   await expect(page.getByText("项目已移入回收站", { exact: true })).toHaveCount(0);
 });
 
-test("assets link opens unified trash with fixed deadlines and kind filters", async ({ page }) => {
+test("navigation opens unified trash with fixed deadlines and kind filters", async ({ page }) => {
   await setup(page);
   await page.goto("/app/assets");
-  await page.getByRole("link", { name: "回收站", exact: true }).click();
+  if ((page.viewportSize()?.width ?? 1440) < 768) await page.getByRole("button", { name: "展开或收起导航", exact: true }).click();
+  await page.locator('[data-sidebar="content"]').getByRole("link", { name: "回收站", exact: true }).click();
   await expect(page.getByRole("heading", { name: "回收站", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "冬日短片" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "旧镜头" })).toBeVisible();

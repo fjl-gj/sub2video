@@ -380,7 +380,6 @@ export function AssetsPage() {
         title="资产"
         actions={
           <>
-            <Button variant="ghost" asChild><Link to="/app/trash"><Trash2 />回收站</Link></Button>
             <Button
               variant="ghost"
               onClick={() => {

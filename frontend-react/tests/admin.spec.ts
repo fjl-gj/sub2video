@@ -20,7 +20,7 @@ async function logInToManagement(page: Page, email = fixtureUser.email) {
 }
 
 for (const [portal, path, title, entries] of [
-  ['client', '/app/create', '视频创作', ['创作', '任务', '资产', '钱包']],
+  ['client', '/app/create', '视频创作', ['创作', '任务', '资产', '回收站', '钱包']],
   ['admin', '/admin/suppliers', '供应商', ['供应商', '客户', '任务']],
 ] as const) {
   test(`${portal} navigation has its own entries and no cross-portal account action`, async ({ page }) => {
