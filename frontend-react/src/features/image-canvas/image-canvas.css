@@ -42,10 +42,11 @@
 .image-canvas-text p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875rem; line-height: 1.5; }
 .image-canvas-empty { position: absolute; z-index: 1; inset: 50% auto auto 50%; display: flex; flex-direction: column; align-items: center; gap: .75rem; transform: translate(-50%, -50%); color: var(--muted-foreground); }
 .image-canvas-empty > svg { width: 2rem; height: 2rem; }
-.image-canvas-composer { width: calc(100% - 3rem); max-width: 60rem; flex-shrink: 0; margin: 1rem auto; padding: .5rem 1rem 1rem; border: 1px solid var(--border); border-radius: 1.5rem; background: var(--card); box-shadow: var(--shadow-float); }
+.image-canvas-composer { width: calc(100% - 3rem); max-width: 60rem; flex-shrink: 0; margin: 1rem auto; padding: .5rem 1rem 1rem; border: 1px solid color-mix(in srgb, var(--border) 60%, transparent); border-radius: 1.5rem; background: var(--card); box-shadow: var(--shadow-float); }
 .image-canvas-composer[data-expanded='false'] { padding-bottom: .5rem; }
 .image-canvas-composer[data-expanded='true'] { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: .5rem; }
-.image-canvas-composer-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 500; }
+.image-canvas-composer-heading { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; font-weight: 500; }
+.image-canvas-composer-context { display: flex; align-items: center; gap: .5rem; margin-right: auto; }
 .image-canvas-composer-heading { grid-column: 1 / -1; }
 .image-canvas-composer-content { display: contents; min-width: 0; }
 .image-canvas-composer-content > :not(.image-canvas-composer-controls) { grid-column: 1 / -1; }

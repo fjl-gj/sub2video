@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useRef, useState, type KeyboardEvent } from 'react'
+import { forwardRef, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ImagePlus, Maximize2 } from 'lucide-react'
 import { removeEmptyPictureTriggers } from '@/lib/prompt-mentions'
 import { Button } from './button'
@@ -12,6 +12,7 @@ export type PromptEditorHandle = { open: () => void; insertMention: () => void }
 type Props = {
   id: string
   label: string
+  header?: ReactNode
   value: string
   onChange: (value: string) => void
   disabled?: boolean
@@ -22,7 +23,7 @@ type Props = {
   onAddReference?: () => void
 }
 
-export const PromptEditor = forwardRef<PromptEditorHandle, Props>(function PromptEditor({ id, label, value, onChange, disabled = false, maxLength = 4000, placeholder = '描述想生成的画面…', mentions = [], onDropFile, onAddReference }, ref) {
+export const PromptEditor = forwardRef<PromptEditorHandle, Props>(function PromptEditor({ id, label, header, value, onChange, disabled = false, maxLength = 4000, placeholder = '描述想生成的画面…', mentions = [], onDropFile, onAddReference }, ref) {
   const [open, setOpen] = useState(false)
   const [buffer, setBuffer] = useState('')
   const [mentionRange, setMentionRange] = useState<{ start: number; end: number } | null>(null)
@@ -86,8 +87,8 @@ export const PromptEditor = forwardRef<PromptEditorHandle, Props>(function Promp
       event.preventDefault(); event.stopPropagation(); setMentionRange(null)
     }
   }
-  return <div className="prompt-editor">
-    <div className="prompt-editor-heading"><Label htmlFor={id}>{label}</Label><Button type="button" variant="ghost" size="icon-sm" aria-label={`展开编辑${label}`} disabled={disabled} onClick={() => show()}><Maximize2 /></Button></div>
+  return <div className="prompt-editor" data-headerless={header === null || undefined}>
+    {header === undefined ? <div className="prompt-editor-heading"><Label htmlFor={id}>{label}</Label><Button type="button" variant="ghost" size="icon-sm" aria-label={`展开编辑${label}`} disabled={disabled} onClick={() => show()}><Maximize2 /></Button></div> : <><Label htmlFor={id} className="sr-only">{label}</Label>{header}</>}
     <PromptTextarea ref={preview} id={id} className="prompt-editor-preview scroll-surface" value={value} references={mentions.map(mention => mention.text)} maxLength={maxLength} disabled={disabled} placeholder={placeholder} onChange={event => { caret.current = { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd }; onChange(event.currentTarget.value) }} onSelect={event => { caret.current = { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd } }} onBlur={event => { caret.current = { start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd } }} onDragOver={event => { if (onDropFile && !disabled) event.preventDefault() }} onDrop={event => { if (!onDropFile || disabled) return; event.preventDefault(); const file = event.dataTransfer.files[0]; if (file) onDropFile(file) }} />
     <Dialog open={open} onOpenChange={value => { setOpen(value); if (!value) setMentionRange(null) }}>
       <DialogContent className="prompt-editor-dialog" aria-describedby={undefined} onOpenAutoFocus={event => { event.preventDefault(); textarea.current?.focus({ preventScroll: true }); textarea.current?.setSelectionRange(focusPosition.current, focusPosition.current) }} onCloseAutoFocus={event => { event.preventDefault(); const target = returnFocus.current; if (target?.isConnected) target.focus({ preventScroll: true }); else preview.current?.focus({ preventScroll: true }) }}>

@@ -60,6 +60,12 @@ baseline and do not override this revision.
   region when needed. Hide canvas floating tools while composing on these short
   screens and restore them when the composer collapses; do not let them overlap
   the input panel or clip the generation action behind the workspace.
+  The expanded image composer omits the duplicate creation title and visible
+  prompt label, while retaining its accessible label. Its top-right actions put
+  the prompt expand button immediately before collapse, with matching control
+  sizes. Inline editing has no separate input frame; the outer card uses a faint
+  border. Only the expand action opens the buffered, vertically resizable prompt
+  dialog. The video composer's default prompt header remains unchanged.
 - Asset identity is project/file identity: repeated imports locate the existing
   canvas node; only the explicit 再放一份 action creates another instance. Keep
   the source project and source task when present. Preview saved media through
