@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
+import { refreshAssetQueries } from "@/lib/asset-invalidation";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -60,12 +61,7 @@ function invalidateLibrary(
   client: ReturnType<typeof useQueryClient>,
   projectId: string,
 ) {
-  return Promise.all([
-    client.invalidateQueries({ queryKey: ["project-nodes", projectId] }),
-    client.invalidateQueries({ queryKey: ["project-search", projectId] }),
-    client.invalidateQueries({ queryKey: ["project-tree", projectId] }),
-    client.invalidateQueries({ queryKey: ["projects"] }),
-  ]);
+  return refreshAssetQueries(client, projectId);
 }
 
 export function CreateFolder({

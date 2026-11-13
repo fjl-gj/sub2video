@@ -35,10 +35,12 @@ export type Estimate = {
   billing: { estimatedTotal: number; pricePerSecond: number; currency: string }
 }
 export type Source = { type: 'upload' | 'asset'; id: string }
-export type AssetSource = { type: 'asset'; id: string; name: string; url: string; projectId?: string }
+export type AssetSource = { type: 'asset'; id: string; name: string; url: string; projectId?: string; sourceTask?: string }
 export type UploadedSource = { type: 'upload'; id: string; name: string; url: string }
 export type DraftImage = File | AssetSource | UploadedSource | null
 export type TaskPayload = {
+  projectId?: string
+  canvasContext?: { projectId: string; nodeId: string; sourceNodeId?: string; groupId?: string }
   modeId: string
   modelId?: string
   durationSec: number
@@ -55,6 +57,8 @@ export type TaskPayload = {
   }
 }
 export type Draft = {
+  projectId?: string
+  canvasContext?: { projectId: string; nodeId: string; sourceNodeId?: string; groupId?: string }
   modeId: string
   modelId: string
   prompt: string

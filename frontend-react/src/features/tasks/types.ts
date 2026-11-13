@@ -1,6 +1,7 @@
 export type TaskItem = {
   kind?: "video" | "image";
   projectId?: string;
+  canvasContext?: { projectId: string; nodeId: string; sourceNodeId?: string; groupId?: string };
   imageParams?: { modelId: string; modelCode: string; size: string; quality: string; count: number };
   results?: { id: string; url: string; downloadUrl?: string; mimeType: string; width?: number; height?: number }[];
   id: string;
@@ -16,6 +17,7 @@ export type TaskItem = {
   savedToProject?: boolean;
   canCancel?: boolean;
   reviewRequired?: boolean;
+  trashedAt?: string;
 };
 
 export type TaskList = {

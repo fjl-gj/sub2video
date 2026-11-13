@@ -7,7 +7,10 @@ const text = '以@图片1为主体，使用@图片10的场景，移除@已移除
 async function openVideo(page: Page) {
   await mockApi(page)
   await page.goto('/app/create')
+  await expect(page.getByRole('button', { name: '创作偏好', exact: true })).toBeEnabled()
   await page.getByLabel('添加本地参考图', { exact: true }).setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: png })
+  await expect(page.getByRole('tab', { name: '多图参考', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('button', { name: '管理参考图片', exact: true })).toBeVisible()
   const input = page.getByLabel('画面描述', { exact: true })
   await expect(input).toBeEditable()
   return input

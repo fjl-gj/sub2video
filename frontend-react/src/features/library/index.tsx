@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
+import { refreshAssetQueries } from "@/lib/asset-invalidation";
 import { EmptyState, PageError, PageHeader } from "@/components/page-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -55,6 +56,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { TaskMedia } from "@/features/tasks/task-media";
 import { AssetImage, downloadAsset, useAssetBlob } from "./asset-media";
 import { CreateFolder, FolderActions } from "./folder-actions";
+import { ProjectListPanel } from "./project-list";
 import type {
   AssetFile,
   DirectoryNodes,
@@ -212,13 +214,7 @@ export function AssetsPage() {
     setKeyword("");
   }
   async function invalidate(target: string) {
-    await Promise.all([
-      client.invalidateQueries({ queryKey: ["project-nodes", target] }),
-      client.invalidateQueries({ queryKey: ["project-search", target] }),
-      client.invalidateQueries({ queryKey: ["project-tree", target] }),
-      client.invalidateQueries({ queryKey: ["projects"] }),
-      client.invalidateQueries({ queryKey: ["storage"] }),
-    ]);
+    await refreshAssetQueries(client, target);
   }
   const createProject = useMutation({
     mutationFn: () =>
@@ -326,6 +322,7 @@ export function AssetsPage() {
         title="资产"
         actions={
           <>
+            <Button variant="ghost" asChild><Link to="/app/trash"><Trash2 />回收站</Link></Button>
             <Button
               variant="ghost"
               onClick={() => {
@@ -355,6 +352,7 @@ export function AssetsPage() {
           </>
         }
       />
+      {!!projects.data?.items.length && !projects.isError && <ProjectListPanel items={projects.data.items} selectedId={projectId} select={(id) => navigate([], id)} onTrashed={(id) => { if (id === projectId) navigate([], projects.data?.items.find((item) => item.isDefault)?.id || ""); }} />}
       <input
         ref={uploadInput}
         type="file"

@@ -2,6 +2,14 @@
 .creation-page > [role='alert'] { margin: 1rem auto; }
 .creation-heading { margin: 1rem auto 1.5rem; text-align: center; }
 .creation-heading h1 { font-size: 1.25rem; line-height: 1.5; font-weight: 600; letter-spacing: normal; text-wrap: balance; }
+.creation-project-field { position: absolute; top: 0; right: 0; display: flex; min-width: 0; max-width: 40%; align-items: center; justify-content: flex-end; gap: .5rem; }
+.creation-project-field [data-slot='select-trigger'] { width: 15rem; max-width: 100%; min-width: 0; }
+.creation-heading:has(.creation-project-field) h1 { display: flex; align-items: center; justify-content: center; min-height: 2.5rem; }
+@media (max-width: 47.99rem) {
+  .creation-heading:has(.creation-project-field) { flex-wrap: wrap; }
+  .creation-project-field { position: static; flex-basis: 100%; max-width: 100%; }
+  .creation-project-field [data-slot='select-trigger'] { flex: 1; }
+}
 .creation-composer { container: creation-composer / inline-size; width: 100%; margin-inline: auto; overflow: hidden; border: 1px solid var(--border); border-radius: 1.5rem; background: var(--card); box-shadow: var(--shadow-surface); transition: border-color 150ms, box-shadow 150ms; }
 .creation-composer:focus-within { border-color: color-mix(in srgb, var(--ring) 65%, var(--border)); }
 .creation-editor-fields { border: 0; padding: 1.5rem 1.5rem 1rem; min-width: 0; }

@@ -24,6 +24,8 @@ const CreatePage = lazyRouteComponent(() => import('@/features/create'))
 const ImageCanvasPage = lazyRouteComponent(() => import('@/features/image-canvas'))
 const WalletPage = lazyRouteComponent(() => import('@/features/wallet'))
 const AssetsPage = lazyRouteComponent(() => import('@/features/library'))
+const TrashPage = lazyRouteComponent(() => import('@/features/trash'))
+const ProfilePage = lazyRouteComponent(() => import('@/features/profile'))
 const TasksPage = lazyRouteComponent(() => import('@/features/tasks'))
 const TaskDetailPage = lazyRouteComponent(() => import('@/features/tasks/task-detail-page'))
 const SuppliersPage = lazyRouteComponent(() => import('@/features/admin/SuppliersPage'))
@@ -144,6 +146,8 @@ const walletRoute = createRoute({
   path: '/wallet',
   component: WalletPage,
 })
+const trashRoute = createRoute({getParentRoute: () => appRoute, path:'/trash', component:TrashPage})
+const profileRoute = createRoute({getParentRoute: () => appRoute, path:'/profile', component:ProfilePage})
 const oldWorks = createRoute({
   getParentRoute: () => appRoute,
   path: '/works',
@@ -172,6 +176,7 @@ const adminIndex = createRoute({
   path: '/',
   component: () => <Redirect to="/admin/suppliers" replace />,
 })
+const adminProfileRoute = createRoute({getParentRoute: () => adminRoute, path:'/profile', component:ProfilePage})
 const suppliersRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: '/suppliers',
@@ -243,12 +248,15 @@ const routeTree = rootRoute.addChildren([
     taskDetailRoute,
     assetsRoute,
     walletRoute,
+    trashRoute,
+    profileRoute,
     oldWorks,
     oldTask,
     oldOverview,
   ]),
   adminRoute.addChildren([
     adminIndex,
+    adminProfileRoute,
     suppliersRoute,
     oldSuppliers,
     customersRoute,

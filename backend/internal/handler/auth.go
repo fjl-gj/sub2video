@@ -202,6 +202,7 @@ func (h *AuthHandler) Me(c *gin.Context) {
 	response.OK(c, gin.H{
 		"id": user.PublicID, "email": user.Email, "displayName": user.DisplayName,
 		"role": user.Role, "workspaceName": ws, "balance": bal,
+		"createdAt": user.CreatedAt,
 	})
 }
 

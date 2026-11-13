@@ -25,15 +25,14 @@ export function useCanvasDocument(projectId: string, initial: CanvasDocument) {
   const future = useRef<CanvasItem[][]>([])
   const session = useRef(getAuthSession().id)
   const mounted = useRef(true)
-  const saveAgain = useRef<() => void>(() => undefined)
-  const save = useCallback(async () => {
-    if (busy.current || conflicted.current || getAuthSession().id !== session.current) return
+  const queue = useRef<Promise<boolean>>(Promise.resolve(true))
+  const persist = useCallback(async (): Promise<boolean> => {
+    if (busy.current || conflicted.current || getAuthSession().id !== session.current) return false
     const snapshot = latest.current
     const fingerprint = JSON.stringify(snapshot)
-    if (fingerprint === saved.current) return
+    if (fingerprint === saved.current) return true
     busy.current = true
     if (mounted.current) setSaving(true)
-    let acknowledged = fingerprint
     try {
       const result = await api.put<CanvasDocument>(`/client/projects/${encodeURIComponent(projectId)}/canvas`, { ...snapshot, expectedRevision: revision.current })
       revision.current = result.revision
@@ -49,7 +48,7 @@ export function useCanvasDocument(projectId: string, initial: CanvasDocument) {
         })
         return changed ? { ...candidate, nodes } : candidate
       }
-      acknowledged = JSON.stringify(mergeSources(snapshot))
+      const acknowledged = JSON.stringify(mergeSources(snapshot))
       saved.current = acknowledged
       const merged = mergeSources(latest.current)
       if (merged !== latest.current) {
@@ -57,20 +56,28 @@ export function useCanvasDocument(projectId: string, initial: CanvasDocument) {
         if (mounted.current) setValue(merged)
       }
       if (mounted.current) setError('')
+      return true
     } catch (cause) {
       if (axios.isAxiosError(cause) && cause.response?.status === 409) {
         conflicted.current = true
         if (mounted.current) setConflict(true)
       }
       if (mounted.current) setError(errorMessage(cause, '画布暂未保存，请重试。'))
+      return false
     } finally {
       busy.current = false
       if (mounted.current) setSaving(false)
-      // Finish the new revision in order if an edit happened during this write.
-      if (!conflicted.current && saved.current === acknowledged && JSON.stringify(latest.current) !== acknowledged) saveAgain.current()
     }
   }, [projectId, client])
-  saveAgain.current = () => { void save() }
+  const save = useCallback((): Promise<boolean> => {
+    // A caller leaving for video creation waits for the complete revision chain,
+    // including edits made during an earlier request. A failed write never leaves.
+    queue.current = queue.current.catch(() => false).then(async () => {
+      do { if (!await persist()) return false } while (JSON.stringify(latest.current) !== saved.current)
+      return true
+    })
+    return queue.current
+  }, [persist])
   const replace = useCallback((next: Content) => {
     if (conflicted.current) return
     latest.current = next

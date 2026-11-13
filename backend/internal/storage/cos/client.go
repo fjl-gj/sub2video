@@ -127,15 +127,39 @@ func (c *Client) refreshGetURL(ctx context.Context, storedURL string, ttl time.D
 	if !c.Configured() || c.cli == nil {
 		return "", fmt.Errorf("cos not configured")
 	}
-	bases := []string{c.PublicBaseURL()}
-	if c.Cfg.UseIntranet {
-		bases = append(bases, fmt.Sprintf("https://%s.cos-internal.%s.myqcloud.com", c.Cfg.Bucket, c.Cfg.Region))
-	}
-	key, err := blob.TrustedObjectKey(storedURL, bases...)
+	key, err := c.trustedObjectKey(storedURL)
 	if err != nil {
 		return "", err
 	}
 	return c.signGetURL(ctx, key, ttl, options)
+}
+
+func (c *Client) trustedObjectKey(storedURL string) (string, error) {
+	bases := []string{c.PublicBaseURL()}
+	if c.Cfg.UseIntranet {
+		bases = append(bases, fmt.Sprintf("https://%s.cos-internal.%s.myqcloud.com", c.Cfg.Bucket, c.Cfg.Region))
+	}
+	return blob.TrustedObjectKey(storedURL, bases...)
+}
+
+// DeleteURL deletes only an object within this configured bucket. Old signed
+// query parameters never become part of the deletion request.
+func (c *Client) DeleteURL(ctx context.Context, storedURL string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !c.Configured() || c.cli == nil {
+		return fmt.Errorf("cos not configured")
+	}
+	key, err := c.trustedObjectKey(storedURL)
+	if err != nil {
+		return err
+	}
+	_, err = c.cli.Object.Delete(ctx, key)
+	if cos.IsNotFoundError(err) {
+		return nil
+	}
+	return err
 }
 
 // PullURL downloads remoteURL and stores under objectKey; returns a signed URL

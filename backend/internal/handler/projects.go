@@ -159,6 +159,10 @@ func (h *ProjectHandler) GetTree(c *gin.Context) {
 		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
 	}
+	if p.Trashed {
+		response.Fail(c, 404, "NOT_FOUND", "项目已移入回收站")
+		return
+	}
 	dto := projectDTO(p)
 	dto["folders"] = folderMapDTO(p.Folders, p.ID)
 	response.OK(c, dto)
@@ -169,6 +173,10 @@ func (h *ProjectHandler) GetNodes(c *gin.Context) {
 	p, err := h.Store.GetProject(c.Request.Context(), user.ID, c.Param("id"))
 	if err != nil {
 		response.Fail(c, http.StatusNotFound, "NOT_FOUND", "作品不存在")
+		return
+	}
+	if p.Trashed {
+		response.Fail(c, 404, "NOT_FOUND", "项目已移入回收站")
 		return
 	}
 	path := splitPath(c.Query("path"))
@@ -409,7 +417,7 @@ func (h *ProjectHandler) Trash(c *gin.Context) {
 	user := middleware.CurrentUser(c)
 	p, err := h.Store.TrashProject(c.Request.Context(), user.ID, c.Param("id"))
 	if err != nil {
-		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		trashError(c, err)
 		return
 	}
 	response.OK(c, gin.H{"project": projectDTO(p)})
@@ -419,7 +427,7 @@ func (h *ProjectHandler) Restore(c *gin.Context) {
 	user := middleware.CurrentUser(c)
 	p, err := h.Store.RestoreProject(c.Request.Context(), user.ID, c.Param("id"))
 	if err != nil {
-		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		trashError(c, err)
 		return
 	}
 	response.OK(c, gin.H{"project": projectDTO(p)})
@@ -432,7 +440,7 @@ func (h *ProjectHandler) DeleteProject(c *gin.Context) {
 		return
 	}
 	if err := h.Store.PurgeProject(c.Request.Context(), user.ID, c.Param("id")); err != nil {
-		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		trashError(c, err)
 		return
 	}
 	response.OK(c, gin.H{"ok": true})

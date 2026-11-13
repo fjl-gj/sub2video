@@ -60,6 +60,32 @@ baseline and do not override this revision.
   region when needed. Hide canvas floating tools while composing on these short
   screens and restore them when the composer collapses; do not let them overlap
   the input panel or clip the generation action behind the workspace.
+- Asset identity is project/file identity: repeated imports locate the existing
+  canvas node; only the explicit 再放一份 action creates another instance. Keep
+  the source project and source task when present. Preview saved media through
+  its asset identity even when the source task is unavailable. The compact asset
+  panel distinguishes 已存资产 from the current project's 生成记录, including
+  unsaved image/video outputs. Do not render video assets as image placeholders.
+  Image-to-video creation keeps its original project and source node, waits for
+  the canvas save chain before navigation, and returns to that canvas after
+  successful submission. Provenance and versions are selected-object details;
+  generating another version preserves the explicitly selected current output.
+  Refresh shared asset/task lists after saves without replacing a dirty canvas.
+- Assets expose a compact 项目列表 with selection and contextual trash actions.
+  The default project cannot be removed. 回收站 is reached from assets, without
+  adding a main navigation entry. Completed/failed/cancelled task records can
+  enter it after confirmation; active or uncertain tasks cannot. Projects with
+  active task dependencies remain protected. Trash has type filters, restore,
+  and a separate permanent-delete confirmation with an acknowledgement checkbox.
+  Display fixed deletion deadlines. Retention defaults to 30 days, accepts 1–365
+  days, and changes apply to future removals only. Explain deletion consequences
+  briefly: no refund, financial records and separately saved assets are retained.
+  On phones, the empty asset state uses its component's own interior spacing;
+  do not add a second outer padding block below the project list and filters.
+- Both portal account menus open 个人资料 within their own authenticated portal.
+  Use the standard 640px single-column form: account ID, email and registration
+  date are read-only; nickname is editable and synchronizes with the account menu.
+  Errors retain the entered nickname and expose one accessible alert.
 - Typography uses the reference's checked default **Geist**, self-hosted from
   the official distribution, with system sans-serif fallback for Chinese. No
   runtime font CDN. Font provenance and OFL are in public/fonts/geist-v1/.

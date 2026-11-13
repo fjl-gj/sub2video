@@ -12,7 +12,7 @@ export function RestoreImageReference({ assetId, blocked, onApply }: { assetId: 
   const close = () => {
     setDismissed(assetId)
     const url = new URL(window.location.href)
-    url.searchParams.delete('fromImage')
+    for (const key of ['fromImage', 'project', 'canvasNode', 'sourceNode', 'group']) url.searchParams.delete(key)
     window.history.replaceState(null, '', url.pathname + url.search)
   }
   return <Dialog open onOpenChange={open => { if (!open) close() }}><DialogContent><DialogHeader><DialogTitle>使用这张图片创作视频</DialogTitle><DialogDescription>应用后会替换当前视频草稿的模式和参考图片。提示词保留，请重新预估后确认生成。</DialogDescription></DialogHeader>

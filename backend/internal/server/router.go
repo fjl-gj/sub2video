@@ -48,6 +48,7 @@ func NewRouter(cfg config.Config, st *store.Store, authSvc *auth.Service, mailSv
 		authed.Use(middleware.JWTAuth(authSvc, st))
 		{
 			authed.GET("/auth/me", authH.Me)
+			authed.PATCH("/auth/me", authH.UpdateProfile)
 
 			client := authed.Group("/client")
 			{
@@ -65,6 +66,9 @@ func NewRouter(cfg config.Config, st *store.Store, authSvc *auth.Service, mailSv
 				client.GET("/uploads/:id", uploadH.Get)
 				client.GET("/assets/:assetId", projectH.GetAsset)
 				client.GET("/storage/usage", projectH.StorageUsage)
+				client.GET("/trash", clientH.ListTrash)
+				client.GET("/trash/settings", clientH.TrashSettings)
+				client.PATCH("/trash/settings", clientH.UpdateTrashSettings)
 				client.GET("/projects", projectH.ListProjects)
 				client.POST("/projects", projectH.CreateProject)
 				client.GET("/projects/:id/tree", projectH.GetTree)
@@ -95,6 +99,9 @@ func NewRouter(cfg config.Config, st *store.Store, authSvc *auth.Service, mailSv
 				client.GET("/tasks", clientH.ListTasks)
 				client.GET("/tasks/:id", clientH.GetTask)
 				client.POST("/tasks/:id/cancel", clientH.CancelTask)
+				client.POST("/tasks/:id/trash", clientH.TrashTask)
+				client.POST("/tasks/:id/restore", clientH.RestoreTask)
+				client.DELETE("/tasks/:id", clientH.PurgeTask)
 				client.POST("/tasks/:id/save-to-project", clientH.SaveTaskToProject)
 				client.GET("/wallet", clientH.Wallet)
 				client.GET("/wallet/transactions", clientH.WalletTransactions)

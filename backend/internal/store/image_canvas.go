@@ -25,6 +25,9 @@ type CanvasNode struct {
 	TaskID          string  `json:"taskId,omitempty"`
 	Text            string  `json:"text,omitempty"`
 	ClientRequestID string  `json:"clientRequestId,omitempty"`
+	SourceNodeID    string  `json:"sourceNodeId,omitempty"`
+	GroupID         string  `json:"groupId,omitempty"`
+	IsGroupOutput   bool    `json:"isGroupOutput,omitempty"`
 }
 type CanvasViewport struct {
 	X    float64 `json:"x"`
@@ -55,11 +58,26 @@ func ValidateCanvasDocument(doc *CanvasDocument) error {
 		return errors.New("画布大小或缩放参数不正确")
 	}
 	seen := map[string]bool{}
+	outputs := map[string]bool{}
 	for _, n := range doc.Nodes {
 		if !directorIDPattern.MatchString(n.ID) || seen[n.ID] || !finiteCanvas(n.X) || !finiteCanvas(n.Y) || !finiteCanvas(n.Width) || !finiteCanvas(n.Height) || n.Width < 1 || n.Height < 1 || n.Width > 8192 || n.Height > 8192 {
 			return errors.New("画布卡片位置或大小不正确")
 		}
 		seen[n.ID] = true
+		for _, id := range []string{n.SourceNodeID, n.GroupID} {
+			if id != "" && !directorIDPattern.MatchString(id) {
+				return errors.New("画布来源或分组编号不正确")
+			}
+		}
+		if n.SourceNodeID == n.ID {
+			return errors.New("画布节点不能引用自身")
+		}
+		if n.IsGroupOutput {
+			if n.GroupID == "" || outputs[n.GroupID] {
+				return errors.New("每组只能选择一个当前输出")
+			}
+			outputs[n.GroupID] = true
+		}
 		if n.Type != "image" && n.Type != "video" && n.Type != "text" {
 			return errors.New("画布卡片类型不正确")
 		}

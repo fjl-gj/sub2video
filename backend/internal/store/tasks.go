@@ -13,6 +13,8 @@ import (
 
 type Task struct {
 	Kind           string
+	ProjectID      string
+	CanvasContext  *CanvasContext
 	ID             string
 	Title          string
 	Workflow       string
@@ -342,17 +344,17 @@ VALUES ($1, $2, 'task_charge', $3, $4, 'task', $5, $6)`,
 }
 
 func (s *Store) ListTasks(ctx context.Context, userID int64, statusCNFilter string, page, pageSize int) ([]Task, int, map[string]int, error) {
-	return s.ListTasksMatching(ctx, userID, statusCNFilter, page, pageSize, "", "")
+	return s.ListTasksMatching(ctx, userID, statusCNFilter, page, pageSize, "", "", "")
 }
 
-func (s *Store) ListTasksMatching(ctx context.Context, userID int64, statusCNFilter string, page, pageSize int, keyword, kind string) ([]Task, int, map[string]int, error) {
+func (s *Store) ListTasksMatching(ctx context.Context, userID int64, statusCNFilter string, page, pageSize int, keyword, kind, projectID string) ([]Task, int, map[string]int, error) {
 	if err := ValidateTaskKindFilter(kind); err != nil {
 		return nil, 0, nil, err
 	}
 	keyword = strings.TrimSpace(keyword)
-	const filter = `WHERE user_id=$1 AND ($2='' OR STRPOS(LOWER(public_id),LOWER($2))>0 OR STRPOS(LOWER(title),LOWER($2))>0) AND ($3='' OR task_kind=$3)`
+	filter := `WHERE user_id=$1 AND trashed_at IS NULL AND purged_at IS NULL AND ($2='' OR STRPOS(LOWER(public_id),LOWER($2))>0 OR STRPOS(LOWER(title),LOWER($2))>0) AND ($3='' OR task_kind=$3) AND ($4='' OR ` + taskProjectSQL("") + `=$4) AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.public_id=` + taskProjectSQL("generation_tasks.") + ` AND p.user_id=generation_tasks.user_id AND (p.trashed_at IS NOT NULL OR p.purged_at IS NOT NULL))`
 	counts := map[string]int{"全部": 0, "排队中": 0, "生成中": 0, "已完成": 0, "失败": 0}
-	rows, err := s.Pool.Query(ctx, `SELECT status, COUNT(*) FROM generation_tasks `+filter+` GROUP BY status`, userID, keyword, kind)
+	rows, err := s.Pool.Query(ctx, `SELECT status, COUNT(*) FROM generation_tasks `+filter+` GROUP BY status`, userID, keyword, kind, projectID)
 	if err != nil {
 		return nil, 0, nil, err
 	}
@@ -383,19 +385,19 @@ func (s *Store) ListTasksMatching(ctx context.Context, userID int64, statusCNFil
 	}
 
 	query := `SELECT public_id, title, workflow, status, progress, duration_sec, resolution, cost::float8, thumb_url, saved_to_project, completed_at, created_at, updated_at,
-` + taskClientActionsSQL + `, task_kind
+` + taskClientActionsSQL + `, task_kind, ` + taskProjectSQL("") + `
 FROM generation_tasks ` + filter
-	args := []any{userID, keyword, kind}
+	args := []any{userID, keyword, kind, projectID}
 	if statusCNFilter != "" && statusCNFilter != "全部" {
-		query += ` AND status = $4`
+		query += ` AND status = $5`
 		args = append(args, statusDB(statusCNFilter))
 	}
 	query += ` ORDER BY updated_at DESC, id DESC`
 
 	countQuery := `SELECT COUNT(*) FROM generation_tasks ` + filter
-	countArgs := []any{userID, keyword, kind}
+	countArgs := []any{userID, keyword, kind, projectID}
 	if statusCNFilter != "" && statusCNFilter != "全部" {
-		countQuery += ` AND status = $4`
+		countQuery += ` AND status = $5`
 		countArgs = append(countArgs, statusDB(statusCNFilter))
 	}
 	var total int
@@ -413,13 +415,14 @@ FROM generation_tasks ` + filter
 	items := make([]Task, 0)
 	for rows.Next() {
 		var canCancel, reviewRequired bool
-		var kind string
-		t, err := scanTask(rows, &canCancel, &reviewRequired, &kind)
+		var kind, itemProject string
+		t, err := scanTask(rows, &canCancel, &reviewRequired, &kind, &itemProject)
 		if err != nil {
 			return nil, 0, nil, err
 		}
 		t.CanCancel, t.ReviewRequired = canCancel, reviewRequired
 		t.Kind = kind
+		t.ProjectID = itemProject
 		items = append(items, *t)
 	}
 	return items, total, counts, rows.Err()
@@ -428,7 +431,7 @@ FROM generation_tasks ` + filter
 func (s *Store) GetClientTaskDetail(ctx context.Context, userID int64, taskID string) (*ClientTaskDetail, error) {
 	var item ClientTaskDetail
 	var status, upstreamStatus, resultOSS, projectID string
-	var sourceMetaRaw []byte
+	var sourceMetaRaw, inputRaw []byte
 	var completed *time.Time
 	err := s.Pool.QueryRow(ctx, `
 SELECT public_id, title, workflow, status, progress, duration_sec, resolution, cost::float8,
@@ -447,7 +450,7 @@ SELECT public_id, title, workflow, status, progress, duration_sec, resolution, c
         WHERE ledger.user_id=task.user_id AND ledger.ref_type='task'
           AND ledger.ref_id=task.public_id AND ledger.type='task_refund'
         ORDER BY ledger.created_at DESC, ledger.id DESC LIMIT 1),
-       COALESCE(upstream_status,''), COALESCE(result_oss_url,''), COALESCE(project_public_id,''),
+       COALESCE(upstream_status,''), COALESCE(result_oss_url,''), COALESCE(project_public_id,''),COALESCE(input_snapshot,'{}'::jsonb),
 `+taskClientActionsSQL+`
 FROM generation_tasks task
 WHERE task.public_id=$1 AND task.user_id=$2`, taskID, userID).Scan(
@@ -455,7 +458,7 @@ WHERE task.public_id=$1 AND task.user_id=$2`, taskID, userID).Scan(
 		&item.Cost, &item.ThumbURL, &item.SavedToProject, &completed, &item.CreatedAt, &item.UpdatedAt,
 		&item.ModeID, &item.ModelID, &item.CarrierID, &item.Prompt, &sourceMetaRaw,
 		&item.AspectRatio, &item.GenerateAudio, &item.FailureReason, &item.RefundAmount, &item.RefundedAt,
-		&upstreamStatus, &resultOSS, &projectID, &item.CanCancel, &item.ReviewRequired,
+		&upstreamStatus, &resultOSS, &projectID, &inputRaw, &item.CanCancel, &item.ReviewRequired,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -466,6 +469,18 @@ WHERE task.public_id=$1 AND task.user_id=$2`, taskID, userID).Scan(
 	if len(sourceMetaRaw) > 0 {
 		_ = json.Unmarshal(sourceMetaRaw, &item.SourceMeta)
 	}
+	var origin struct {
+		ProjectID     string         `json:"projectId"`
+		CanvasContext *CanvasContext `json:"canvasContext"`
+	}
+	if err = json.Unmarshal(inputRaw, &origin); err != nil {
+		return nil, err
+	}
+	item.ProjectID = origin.ProjectID
+	if item.ProjectID == "" {
+		item.ProjectID = projectID
+	}
+	item.CanvasContext = origin.CanvasContext
 	item.Status = statusCN(status)
 	item.CompletedAt = completed
 	item.ExecutionWaiting = upstreamStatus == "WAITING_CONFIGURATION"

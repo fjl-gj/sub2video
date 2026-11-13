@@ -217,6 +217,8 @@ type DirectTaskInput struct {
 	Prompt          string
 	SourceMeta      SourceMeta
 	DirectorContext *DirectorContext
+	ProjectID       string
+	CanvasContext   *CanvasContext
 	Preflight       func(context.Context, *Store, *ResolvedRoute) error
 }
 
@@ -239,6 +241,9 @@ func (s *Store) CreateTaskDirect(ctx context.Context, userID int64, in DirectTas
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = lockTrash(ctx, tx, userID); err != nil {
+		return nil, err
+	}
 	// Serialize the idempotency key inside the transaction so concurrent
 	// retries cannot both pass the pre-check and charge twice.
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, fmt.Sprintf("sub2video:%d:%s", userID, requestID)); err != nil {
@@ -261,12 +266,24 @@ WHERE o.user_id=$1 AND o.client_request_id=$2`, userID, requestID).Scan(
 		&existingStatus, &existingProgress, &existingDuration, &existingResolution, &existingBalance,
 		&existingCreatedAt, &existingUpdatedAt, &existingKind)
 	if err == nil {
+		scoped := *s
+		scoped.routeTx = tx
+		if err = scoped.TaskAvailable(ctx, userID, existingTaskID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return nil, ErrTaskRemoved
+			}
+			return nil, err
+		}
+		project, canvas, e := scoped.readCanvasContext(ctx, userID, existingTaskID)
+		if e != nil {
+			return nil, e
+		}
 		if existingKind != "video" {
 			return nil, ErrImageRequestConflict
 		}
 		return &DirectTaskResult{Task: &Task{
-			Kind: "video",
-			ID:   existingTaskID, Title: existingTitle, Workflow: existingWorkflow,
+			Kind: "video", ProjectID: project, CanvasContext: canvas,
+			ID: existingTaskID, Title: existingTitle, Workflow: existingWorkflow,
 			Status: statusCN(existingStatus), Progress: existingProgress,
 			DurationSec: existingDuration, Resolution: existingResolution, Cost: existingAmount,
 			CreatedAt: existingCreatedAt, UpdatedAt: existingUpdatedAt,
@@ -281,6 +298,18 @@ WHERE o.user_id=$1 AND o.client_request_id=$2`, userID, requestID).Scan(
 		directorBoard, directorIndex, err = lockDirectorTask(ctx, tx, userID, in.DirectorContext)
 		if err != nil {
 			return nil, err
+		}
+	}
+	if in.CanvasContext != nil && in.ProjectID == "" {
+		in.ProjectID = in.CanvasContext.ProjectID
+	}
+	if err = validateCanvasContext(in.ProjectID, in.CanvasContext); err != nil {
+		return nil, err
+	}
+	if in.ProjectID != "" {
+		var project int64
+		if err = tx.QueryRow(ctx, `SELECT id FROM projects WHERE public_id=$1 AND user_id=$2 AND trashed_at IS NULL AND purged_at IS NULL FOR UPDATE`, in.ProjectID, userID).Scan(&project); err != nil {
+			return nil, ErrNotFound
 		}
 	}
 	in.DirectRouteRequest.ImageCount = in.SourceMeta.ImageCount()
@@ -332,7 +361,14 @@ WHERE o.user_id=$1 AND o.client_request_id=$2`, userID, requestID).Scan(
 	publicTaskID, orderID, ledgerID := NewTaskID(), NewOrderID(), NewLedgerID()
 	sourceType, sourceRef := sourceFromMeta(route.Mode.Code, in.SourceMeta)
 	metaRaw, _ := json.Marshal(in.SourceMeta)
-	inputRaw, _ := json.Marshal(map[string]any{"modeId": route.Mode.ID, "modelId": route.Model.ID, "prompt": in.Prompt, "sourceMeta": in.SourceMeta, "durationSeconds": in.DurationSeconds, "resolution": in.Resolution, "aspectRatio": in.AspectRatio, "generateAudio": in.GenerateAudio})
+	inputSnapshot := map[string]any{"modeId": route.Mode.ID, "modelId": route.Model.ID, "prompt": in.Prompt, "sourceMeta": in.SourceMeta, "durationSeconds": in.DurationSeconds, "resolution": in.Resolution, "aspectRatio": in.AspectRatio, "generateAudio": in.GenerateAudio}
+	if in.ProjectID != "" {
+		inputSnapshot["projectId"] = in.ProjectID
+	}
+	if in.CanvasContext != nil {
+		inputSnapshot["canvasContext"] = in.CanvasContext
+	}
+	inputRaw, _ := json.Marshal(inputSnapshot)
 	retailSnapshot := map[string]any{"ruleId": route.Retail.ID, "version": route.Retail.Version, "pricePerSecond": route.Retail.PricePerSecond, "total": route.Total, "currency": "CNY"}
 	costSnapshot := map[string]any{"ruleId": route.CostRuleID, "version": route.CostVersion, "costPerSecond": route.CostPerSecond, "estimatedTotal": route.CostPerSecond * float64(in.DurationSeconds), "currency": "CNY"}
 	executionSnapshot := map[string]any{"offeringId": route.Offering.ID, "supplierCode": route.Offering.SupplierCode, "executionType": route.Offering.ExecutionType, "workflowCode": route.Offering.WorkflowCode, "apiModelCode": route.Offering.APIModelCode, "apiVersion": route.Offering.APIVersion, "upstreamWorkflowId": route.Offering.UpstreamWorkflowID, "adapterCode": route.Offering.AdapterCode, "parameterMapping": route.Offering.ParameterMapping}
@@ -374,8 +410,16 @@ VALUES ($1,$2,$3,$4,'queued',0,$5,$6,$7,'',$8,$9,$10::jsonb,$11,$12,$13,$14,$15,
 			return nil, err
 		}
 	}
+	if in.ProjectID != "" {
+		if _, err = tx.Exec(ctx, `UPDATE generation_tasks SET project_public_id=$1 WHERE id=$2`, in.ProjectID, taskInternalID); err != nil {
+			return nil, err
+		}
+	}
+	if err = bindCanvasVideo(ctx, tx, userID, in.CanvasContext, publicTaskID); err != nil {
+		return nil, err
+	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
-	return &DirectTaskResult{Task: &Task{ID: publicTaskID, Title: title, Workflow: route.Mode.Name, Status: "排队中", DurationSec: in.DurationSeconds, Resolution: in.Resolution, Cost: route.Total, CreatedAt: time.Now(), UpdatedAt: time.Now()}, OrderID: orderID, OrderStatus: "paid", LedgerID: ledgerID, Balance: balance}, nil
+	return &DirectTaskResult{Task: &Task{ProjectID: in.ProjectID, CanvasContext: in.CanvasContext, ID: publicTaskID, Title: title, Workflow: route.Mode.Name, Status: "排队中", DurationSec: in.DurationSeconds, Resolution: in.Resolution, Cost: route.Total, CreatedAt: time.Now(), UpdatedAt: time.Now()}, OrderID: orderID, OrderStatus: "paid", LedgerID: ledgerID, Balance: balance}, nil
 }

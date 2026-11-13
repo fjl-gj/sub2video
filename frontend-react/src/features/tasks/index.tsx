@@ -1,19 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useSearch } from "@tanstack/react-router";
 import {
   ArrowUpRight,
   Clapperboard,
   Ellipsis,
   ImageIcon,
+  Loader2,
   Plus,
   RefreshCw,
   Search,
   SlidersHorizontal,
+  Trash2,
 } from "lucide-react";
+import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
+import { refreshAssetQueries } from "@/lib/asset-invalidation";
+import type { ProjectList } from "@/features/library/types";
 import { EmptyState, PageError, PageHeader } from "@/components/page-shell";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -25,14 +31,24 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { TaskMedia } from "./task-media";
 import { TaskProgress, TaskStatus } from "./task-status";
 import { TaskKindBadge, TaskKindFilters, useTaskKindFilter } from "./task-kind";
-import type { TaskList } from "./types";
+import type { TaskItem, TaskList } from "./types";
 import "./tasks.css";
 
 const PAGE_SIZE = 10;
 const STATUSES = ["全部", "排队中", "生成中", "已完成", "失败"];
+function canTrash(task: TaskItem) {
+  return !task.reviewRequired && ["已完成", "失败", "已取消"].includes(task.status) && (task.status !== "已完成" || task.progress >= 100);
+}
 
 export function TasksPage() {
+  const client = useQueryClient();
+  const [trashTarget, setTrashTarget] = useState<TaskItem | null>(null);
+  const openingTrash = useRef(false);
   const { kind, page, setKind, setPage } = useTaskKindFilter();
+  const routeSearch = useSearch({ strict: false }) as Record<string, unknown>;
+  const projectId = typeof routeSearch.project === "string" ? routeSearch.project.trim() : "";
+  const projects = useQuery({ queryKey: ["projects"], queryFn: () => api.get<ProjectList>("/client/projects", { trashed: false }), enabled: !!projectId });
+  useEffect(() => { setPage(1); }, [projectId, setPage]);
   const [status, setStatus] = useState("全部");
   const [search, setSearch] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -45,7 +61,7 @@ export function TasksPage() {
     return () => window.clearTimeout(timer);
   }, [search, keyword, setPage]);
   const tasks = useQuery({
-    queryKey: ["tasks", status, page, keyword, kind],
+    queryKey: ["tasks", status, page, keyword, kind, projectId],
     placeholderData: keepPreviousData,
     queryFn: () =>
       api.get<TaskList>("/client/tasks", {
@@ -54,6 +70,7 @@ export function TasksPage() {
         page,
         pageSize: PAGE_SIZE,
         keyword: keyword || undefined,
+        projectId: projectId || undefined,
       }),
     refetchInterval: (query) =>
       query.state.data?.items.some((task) =>
@@ -63,9 +80,22 @@ export function TasksPage() {
         : false,
   });
   const items = tasks.data?.items ?? [];
+  const moveToTrash = useMutation({
+    mutationFn: async (task: TaskItem) => {
+      if (!canTrash(task)) throw new Error("任务结束并核对完成后才能移入回收站");
+      const result = await api.post<{ ok: boolean }>(`/client/tasks/${encodeURIComponent(task.id)}/trash`);
+      if (result.ok !== true) throw new Error("未能确认任务已移入回收站，请刷新列表核对");
+    },
+    onSuccess: async (_result, task) => {
+      setTrashTarget(null);
+      toast.success("任务已移入回收站");
+      await Promise.all([refreshAssetQueries(client, task.projectId, task.id), client.invalidateQueries({ queryKey: ["trash"] })]);
+    },
+  });
   const pages = Math.max(1, Math.ceil((tasks.data?.total ?? 0) / PAGE_SIZE));
   const results = useRef<HTMLElement>(null);
-  const selectionKey = JSON.stringify([kind, status, page, keyword]);
+  const selectionKey = JSON.stringify([kind, status, page, keyword, projectId]);
+  const detailSearch = kind === "all" && !projectId ? undefined : { kind: kind === "all" ? undefined : kind, project: projectId || undefined };
   const displayedSelection = useRef(selectionKey);
   useEffect(() => {
     if (!tasks.isSuccess || tasks.isPlaceholderData) return;
@@ -84,13 +114,14 @@ export function TasksPage() {
         title="任务"
         actions={
           <Button asChild>
-            <Link to={kind === "image" ? "/app/create/image" : "/app/create"}>
+            <Link to={kind === "image" ? "/app/create/image" : "/app/create"} search={projectId ? { project: projectId } : undefined}>
               <Plus />
               新建创作
             </Link>
           </Button>
         }
       />
+      {projectId && <div className="task-project-context"><p>当前项目：{projects.data?.items.find((item) => item.id === projectId)?.name || "项目任务"}</p><div className="flex gap-2"><Button variant="ghost" size="sm" asChild><Link to="/app/assets" search={{ project: projectId }}>返回项目资产</Link></Button><Button variant="ghost" size="sm" asChild><Link to="/app/tasks" search={{ kind: kind === "all" ? undefined : kind }}>查看全部项目</Link></Button></div></div>}
       <TaskKindFilters value={kind} onChange={setKind} />
       <div className="task-toolbar">
         <div className="task-filters scroll-surface" aria-label="按任务状态筛选">
@@ -161,7 +192,7 @@ export function TasksPage() {
           action={
             !keyword ? (
               <Button asChild variant="outline">
-                <Link to={kind === "image" ? "/app/create/image" : "/app/create"}>
+                <Link to={kind === "image" ? "/app/create/image" : "/app/create"} search={projectId ? { project: projectId } : undefined}>
                   <Plus />
                   开始创作
                 </Link>
@@ -177,7 +208,7 @@ export function TasksPage() {
                 <Link
                   className="task-cover"
                   to={"/app/tasks/" + encodeURIComponent(task.id)}
-                  search={kind === "all" ? undefined : { kind }}
+                  search={detailSearch}
                   aria-label={"查看 " + (task.title || task.id)}
                 >
                   <TaskMedia
@@ -208,7 +239,7 @@ export function TasksPage() {
                     <Link
                       className="task-tile-title"
                       to={"/app/tasks/" + encodeURIComponent(task.id)}
-                      search={kind === "all" ? undefined : { kind }}
+                      search={detailSearch}
                       title={task.title}
                     >
                       {task.title || (task.kind === "image" ? "未命名图片" : "未命名镜头")}
@@ -234,12 +265,15 @@ export function TasksPage() {
                         <Ellipsis />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
+                    <DropdownMenuContent align="end" onCloseAutoFocus={(event) => { if (openingTrash.current) { event.preventDefault(); openingTrash.current = false; } }}>
                       <DropdownMenuItem asChild>
-                        <Link to={"/app/tasks/" + encodeURIComponent(task.id)} search={kind === "all" ? undefined : { kind }}>
+                        <Link to={"/app/tasks/" + encodeURIComponent(task.id)} search={detailSearch}>
                           <ArrowUpRight />
                           查看详情
                         </Link>
+                      </DropdownMenuItem>
+                      <DropdownMenuItem disabled={!canTrash(task)} onSelect={() => { openingTrash.current = true; moveToTrash.reset(); setTrashTarget(task); }}>
+                        <Trash2 />{task.reviewRequired ? "核对完成后可移入回收站" : canTrash(task) ? "移入回收站" : "任务结束后可移入回收站"}
                       </DropdownMenuItem>
                       <DropdownMenuItem asChild>
                         <Link
@@ -284,6 +318,13 @@ export function TasksPage() {
       )}
         </div>
       </section>
+      <Dialog open={!!trashTarget} onOpenChange={(open) => { if (!open && !moveToTrash.isPending) setTrashTarget(null); }}>
+        <DialogContent><DialogHeader><DialogTitle>将任务移入回收站？</DialogTitle><DialogDescription>“{trashTarget?.title || trashTarget?.id}”将从任务列表隐藏，可在到期前从资产页的回收站恢复。</DialogDescription></DialogHeader>
+          <p className="task-trash-note">已保存到项目的资产不受影响。此操作不退款，财务流水保留。</p>
+          {moveToTrash.isError && <p role="alert" className="text-sm text-destructive">{errorMessage(moveToTrash.error, "任务移入失败")}</p>}
+          <DialogFooter><Button variant="ghost" disabled={moveToTrash.isPending} onClick={() => setTrashTarget(null)}>取消</Button><Button disabled={moveToTrash.isPending} onClick={() => { if (trashTarget && !moveToTrash.isPending) moveToTrash.mutate(trashTarget); }}>{moveToTrash.isPending ? <Loader2 className="animate-spin" /> : <Trash2 />}移入回收站</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

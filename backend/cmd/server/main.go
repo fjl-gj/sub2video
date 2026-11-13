@@ -93,6 +93,7 @@ func main() {
 	defer workerCancel()
 	workerDone := worker.Start(workerCtx, st, cfg, 4*time.Second)
 	imageWorkerDone := worker.StartImages(workerCtx, st, cfg, 4*time.Second)
+	trashWorkerDone := worker.StartTrash(workerCtx, st, cfg, 15*time.Second)
 
 	r := server.NewRouter(cfg, st, authSvc, mailSvc)
 
@@ -139,6 +140,11 @@ func main() {
 	case <-imageWorkerDone:
 	case <-shutdownCtx.Done():
 		log.Print("image worker shutdown deadline reached")
+	}
+	select {
+	case <-trashWorkerDone:
+	case <-shutdownCtx.Done():
+		log.Print("trash worker shutdown deadline reached")
 	}
 }
 

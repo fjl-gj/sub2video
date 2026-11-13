@@ -4,6 +4,7 @@ export type ProjectSummary = {
   desc: string;
   createdAt: string;
   trashed: boolean;
+  trashedAt?: string;
   isDefault?: boolean;
   fileCount: number;
   sizeBytes?: number;

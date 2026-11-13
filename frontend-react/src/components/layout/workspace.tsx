@@ -8,6 +8,7 @@ import {
   ListVideo,
   Wallet,
   Users,
+  UserRound,
   Cable,
   ChevronsUpDown,
   LogOut,
@@ -43,6 +44,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { PageError, PageHeader } from '@/components/page-shell'
 import { useAuth } from '@/lib/auth'
+import { authPortal } from '@/lib/auth-portal'
 import { api } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import './workspace.css'
@@ -158,6 +160,7 @@ function WorkspaceAccount({ sidebar = false }: { sidebar?: boolean }) {
           <span className="mt-1 block truncate text-xs font-normal text-muted-foreground">{auth.user?.email}</span>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
+        <DropdownMenuItem asChild><Link to={authPortal === 'admin' ? '/admin/profile' : '/app/profile'}><UserRound />个人资料</Link></DropdownMenuItem>
         <DropdownMenuItem onSelect={() => { void auth.logout().catch(() => undefined) }}>
           <LogOut />退出登录
         </DropdownMenuItem>
@@ -233,7 +236,7 @@ export default function Workspace({ admin = false }: { admin?: boolean }) {
           <header className="workspace-header">
             <div className="workspace-header-start">
               <SidebarTrigger aria-label="展开或收起导航" />
-              <nav className="workspace-context" aria-label="面包屑"><span className="workspace-context-root">{admin ? '管理中心' : '工作空间'}</span><ChevronRight className="workspace-context-root size-3.5" aria-hidden="true" /><span aria-current="page">{current?.title || '任务详情'}</span></nav>
+              <nav className="workspace-context" aria-label="面包屑"><span className="workspace-context-root">{admin ? '管理中心' : '工作空间'}</span><ChevronRight className="workspace-context-root size-3.5" aria-hidden="true" /><span aria-current="page">{pathname.endsWith('/profile') ? '个人资料' : pathname==='/app/trash' ? '回收站' : current?.title || '任务详情'}</span></nav>
             </div>
             <div className="workspace-header-actions">
               {!admin && (

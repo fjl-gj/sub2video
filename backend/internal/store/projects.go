@@ -341,7 +341,7 @@ ORDER BY created_at ASC LIMIT 1`, userID).Scan(&publicID)
 func (s *Store) GetProject(ctx context.Context, userID int64, publicID string) (*Project, error) {
 	row := s.Pool.QueryRow(ctx, `
 SELECT public_id, user_id, name, description, is_default, trashed_at, folders_json, created_at, updated_at
-FROM projects WHERE public_id=$1 AND user_id=$2`, publicID, userID)
+FROM projects WHERE public_id=$1 AND user_id=$2 AND purged_at IS NULL`, publicID, userID)
 	return s.scanProject(row)
 }
 
@@ -351,7 +351,7 @@ func (s *Store) ListProjects(ctx context.Context, userID int64, trashed bool) ([
 	}
 	query := `
 SELECT public_id, user_id, name, description, is_default, trashed_at, folders_json, created_at, updated_at
-FROM projects WHERE user_id=$1`
+FROM projects WHERE user_id=$1 AND purged_at IS NULL`
 	if trashed {
 		query += ` AND trashed_at IS NOT NULL`
 	} else {
@@ -375,68 +375,15 @@ FROM projects WHERE user_id=$1`
 }
 
 func (s *Store) TrashProject(ctx context.Context, userID int64, publicID string) (*Project, error) {
-	p, err := s.GetProject(ctx, userID, publicID)
-	if err != nil {
-		return nil, err
-	}
-	if p.IsDefault {
-		return nil, errors.New("默认作品不能移入回收站")
-	}
-	if p.Trashed {
-		return nil, errors.New("作品已在回收站")
-	}
-	_, err = s.Pool.Exec(ctx, `UPDATE projects SET trashed_at=NOW(), updated_at=NOW() WHERE public_id=$1 AND user_id=$2`, publicID, userID)
-	if err != nil {
-		return nil, err
-	}
-	cur, _ := s.GetCurrentProjectID(ctx, userID)
-	if cur == publicID {
-		if def, err := s.EnsureDefaultProject(ctx, userID); err == nil {
-			_ = s.SetCurrentProject(ctx, userID, def.ID)
-		}
-	}
-	return s.GetProject(ctx, userID, publicID)
+	return s.trashProjectLifecycle(ctx, userID, publicID, false)
 }
 
 func (s *Store) RestoreProject(ctx context.Context, userID int64, publicID string) (*Project, error) {
-	p, err := s.GetProject(ctx, userID, publicID)
-	if err != nil {
-		return nil, err
-	}
-	if !p.Trashed {
-		return nil, errors.New("作品不在回收站")
-	}
-	_, err = s.Pool.Exec(ctx, `UPDATE projects SET trashed_at=NULL, updated_at=NOW() WHERE public_id=$1 AND user_id=$2`, publicID, userID)
-	if err != nil {
-		return nil, err
-	}
-	cur, _ := s.GetCurrentProjectID(ctx, userID)
-	if cur == "" {
-		_ = s.SetCurrentProject(ctx, userID, publicID)
-	}
-	return s.GetProject(ctx, userID, publicID)
+	return s.trashProjectLifecycle(ctx, userID, publicID, true)
 }
 
 func (s *Store) PurgeProject(ctx context.Context, userID int64, publicID string) error {
-	p, err := s.GetProject(ctx, userID, publicID)
-	if err != nil {
-		return err
-	}
-	if !p.Trashed {
-		return errors.New("只能从回收站彻底删除作品")
-	}
-	if p.IsDefault {
-		return errors.New("默认作品不能彻底删除")
-	}
-	paths := collectStoragePaths(p.Folders)
-	_, err = s.Pool.Exec(ctx, `DELETE FROM projects WHERE public_id=$1 AND user_id=$2`, publicID, userID)
-	if err != nil {
-		return err
-	}
-	for _, path := range paths {
-		_ = os.Remove(path)
-	}
-	return nil
+	return s.PurgeProjectContent(ctx, userID, publicID)
 }
 
 func (s *Store) SaveProjectFolders(ctx context.Context, userID int64, publicID string, folders map[string]FsFolder) error {
@@ -651,7 +598,15 @@ func (s *Store) SaveTaskToProject(ctx context.Context, userID int64, taskID, pro
 		return nil, nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = lockTrash(ctx, tx, userID); err != nil {
+		return nil, nil, err
+	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, fmt.Sprintf("sub2video:save-task:%d:%s:%s", userID, taskID, projectID)); err != nil {
+		return nil, nil, err
+	}
+	scoped := *s
+	scoped.routeTx = tx
+	if err := scoped.TaskAvailable(ctx, userID, taskID); err != nil {
 		return nil, nil, err
 	}
 	var status, title, resultOSS, kind string
@@ -659,7 +614,7 @@ func (s *Store) SaveTaskToProject(ctx context.Context, userID int64, taskID, pro
 	var saved bool
 	err = tx.QueryRow(ctx, `
 SELECT status, title, COALESCE(result_oss_url,''), saved_to_project, task_kind, image_results
-FROM generation_tasks WHERE public_id=$1 AND user_id=$2 FOR UPDATE`, taskID, userID).Scan(&status, &title, &resultOSS, &saved, &kind, &imageResults)
+FROM generation_tasks WHERE public_id=$1 AND user_id=$2 AND trashed_at IS NULL AND purged_at IS NULL FOR UPDATE`, taskID, userID).Scan(&status, &title, &resultOSS, &saved, &kind, &imageResults)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, ErrNotFound
 	}

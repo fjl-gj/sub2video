@@ -23,6 +23,7 @@ export type AuthUser = {
   role: string
   workspaceName: string
   balance: number
+  createdAt?: string
 }
 type Tokens = { accessToken: string; refreshToken: string }
 type AuthContextValue = {

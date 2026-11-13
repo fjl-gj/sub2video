@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import axios from 'axios'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useSidebar } from '@/components/ui/sidebar'
@@ -13,6 +14,9 @@ import { PromptEditor, type PromptEditorHandle, type PromptMention } from '@/com
 import { invalidatePictureMentions, pictureMentionError, removePictureMention } from '@/lib/prompt-mentions'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Label } from '@/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import type { ProjectList } from '@/features/library/types'
 import { useDraft } from './use-draft'
 import { clearPending, loadPending, requestId, savePending, type Pending } from './pending'
 import { AssetPicker } from './asset-picker'
@@ -22,6 +26,7 @@ import { PromptTemplates } from './prompt-templates'
 import { RestoreTask, type RestoreTaskData } from './restore-task'
 import { RestoreImageReference } from './restore-image-reference'
 import { CreationModeNavigation } from './mode-navigation'
+import { incomingCanvasContext, newVideoContext, validContextId } from './canvas-context'
 import type { Catalog, DraftImage, Estimate, InputType, Options, Source, TaskPayload } from './types'
 import './create.css'
 
@@ -33,6 +38,7 @@ export default function CreatePage() {
   const local = useDraft(auth.user?.id, () => setOpenMobile(false))
   const { draft } = local
   const catalog = useQuery({ queryKey: ['creation-catalog'], queryFn: () => api.get<Catalog>('/client/create/catalog') })
+  const projects = useQuery({ queryKey: ['projects'], queryFn: () => api.get<ProjectList>('/client/projects', { trashed: false }) })
   const modes = catalog.data?.modes.filter(item => item.inputType !== 'unsupported') || []
   const mode = modes.find(item => item.id === draft.modeId) || modes[0]
   const models = catalog.data?.models.filter(item => item.inputTypes.includes(mode?.inputType || '')) || []
@@ -67,8 +73,14 @@ export default function CreatePage() {
   const [pendingError, setPendingError] = useState('')
   const [pendingReady, setPendingReady] = useState(false)
   const [pickerIndex, setPickerIndex] = useState<number | null>(null)
-  const fromTask = new URLSearchParams(window.location.search).get('fromTask') || ''
-  const fromImage = new URLSearchParams(window.location.search).get('fromImage') || ''
+  const search = new URLSearchParams(window.location.search)
+  const fromTask = search.get('fromTask') || ''
+  const fromImage = search.get('fromImage') || ''
+  const incomingContext = incomingCanvasContext(search)
+  const requestedProject = !fromTask && !fromImage ? validContextId(search.get('project')) : undefined
+  const preferredProject = requestedProject || draft.projectId
+  const projectId = projects.data?.items.some(project => project.id === preferredProject) ? preferredProject! : projects.data?.currentProjectId || projects.data?.items[0]?.id || ''
+  const canvasContext = draft.canvasContext?.projectId === projectId ? draft.canvasContext : undefined
   const quickImageInput = useRef<HTMLInputElement>(null)
   const promptRef = useRef<PromptEditorHandle>(null)
   const assetPickerTrigger = useRef<HTMLElement | null>(null)
@@ -83,7 +95,7 @@ export default function CreatePage() {
   const mentionError = pictureMentionError(draft.prompt, mode?.inputType === 'text' ? [] : draft.images.flatMap((file, index) => file ? [index + 1] : []))
   const canEstimate = parametersReady && !!mode?.enabled && !!settings && !!duration && !!resolution && !!ratio && materialsReady && !mentionError
   const fingerprint = JSON.stringify([
-    mode?.id, modelId, duration, resolution, ratio, generateAudio,
+    projectId, canvasContext, mode?.id, modelId, duration, resolution, ratio, generateAudio,
     draft.images.map(file => file instanceof File ? [file.name, file.size, file.lastModified] : file ? [file.type, file.id] : null),
     draft.audio instanceof File ? [draft.audio.name, draft.audio.size, draft.audio.lastModified] : draft.audio ? [draft.audio.type, draft.audio.id] : null,
   ])
@@ -122,7 +134,7 @@ export default function CreatePage() {
     return meta
   }
   function parameters(): Omit<TaskPayload, 'title' | 'prompt'> {
-    return { modeId: mode!.id, modelId, durationSec: duration, resolution, aspectRatio: ratio, generateAudio, sourceMeta: sourceMeta() }
+    return { ...(projectId ? { projectId } : {}), ...(canvasContext ? { canvasContext } : {}), modeId: mode!.id, modelId, durationSec: duration, resolution, aspectRatio: ratio, generateAudio, sourceMeta: sourceMeta() }
   }
   async function getEstimate() {
     if (!canEstimate || locked) return
@@ -181,15 +193,29 @@ export default function CreatePage() {
       }
       if (!request) throw new Error('没有可恢复的提交记录。')
       assertSession()
-      const result = await api.post<{ task: { id: string } }>('/client/tasks', request.payload, { headers: { 'Idempotency-Key': request.requestId } })
+      const result = await api.post<{ task: { id: string; projectId?: string; canvasContext?: TaskPayload['canvasContext'] } }>('/client/tasks', request.payload, { headers: { 'Idempotency-Key': request.requestId } })
       assertSession()
       if (!result?.task || typeof result.task.id !== 'string' || !result.task.id.trim()) throw new Error('生成服务未返回有效任务编号，请使用原请求核对结果。')
       await clearPending(userId, request.requestId); setPending(null); assertSession()
       await Promise.all([client.invalidateQueries({ queryKey: ['wallet'] }), client.invalidateQueries({ queryKey: ['auth-user'] }), client.invalidateQueries({ queryKey: ['tasks'] })])
       toast.success('任务已创建，正在等待生成。')
       await local.flush().catch(() => { toast.warning('任务已创建，本地草稿暂未保留。') })
-      assertSession(); await navigate({ to: '/app/tasks/' + encodeURIComponent(result.task.id) })
+      const returnContext = result.task.canvasContext || request.payload.canvasContext
+      if (request.payload.projectId) await client.invalidateQueries({ queryKey: ['canvas-project-tasks', request.payload.projectId] })
+      if (returnContext) {
+        await client.invalidateQueries({ queryKey: ['image-canvas', returnContext.projectId] })
+        update({ canvasContext: undefined })
+      }
+      assertSession(); await navigate(returnContext ? { to: '/app/create/image', search: { project: returnContext.projectId, focusTask: result.task.id } } : { to: '/app/tasks/' + encodeURIComponent(result.task.id) })
     } catch (error) {
+      if (request && axios.isAxiosError(error) && error.response?.status === 409 && error.response.data?.code === 'TASK_REMOVED') {
+        try {
+          await clearPending(userId, request.requestId)
+          setPending(null); setPendingError(''); setEstimate(null)
+          setSubmitError('原任务已删除，原请求已核对；财务记录保留，可重新创作。')
+        } catch (cause) { setSubmitError(errorMessage(cause)) }
+        return
+      }
       if (request && !recover && isDefiniteRejection(error)) { await clearPending(userId, request.requestId); setPending(null) }
       else if (getAuthSession().id === sessionId) {
         try { setPending(await loadPending(userId)) } catch { setPendingError('提交记录无法读取，请先核对任务列表。') }
@@ -214,7 +240,8 @@ export default function CreatePage() {
     const images: DraftImage[] = originalMode.inputType === 'first_last'
       ? [asImage(task.sourceMeta?.first, '原首帧'), asImage(task.sourceMeta?.last, '原尾帧')]
       : originalMode.inputType === 'multi_image' ? (task.sourceMeta?.refs || []).map((source, index) => asImage(source, '原参考图 ' + (index + 1))) : []
-    update({ modeId: originalMode.id, modelId: task.modelId || '', prompt: task.prompt || '', duration: task.durationSeconds || task.durationSec || 0,
+    const restoredProject = incomingContext?.projectId || task.projectId || projectId
+    update({ projectId: restoredProject, canvasContext: incomingContext || (task.canvasContext && restoredProject ? newVideoContext(restoredProject, task.canvasContext) : undefined), modeId: originalMode.id, modelId: task.modelId || '', prompt: task.prompt || '', duration: task.durationSeconds || task.durationSec || 0,
       resolution: task.resolution || '', ratio: task.aspectRatio || '', generateAudio: !!task.generateAudio, images,
       audio: asImage(task.sourceMeta?.audio, '原参考音频') })
     setEstimate(null); toast.success('已恢复原参数，请检查素材并重新预估。')
@@ -291,8 +318,9 @@ export default function CreatePage() {
 
   return <div className="creation-page">
     <div className="creation-heading">
-      <CreationModeNavigation />
+      <CreationModeNavigation projectId={projectId} />
       <h1>视频创作</h1>
+      <div className="creation-project-field"><Label className="sr-only" htmlFor="video-project">视频项目</Label><Select value={projectId} disabled={locked || projects.isPending} onValueChange={value => { const url = new URL(window.location.href); url.searchParams.delete('project'); window.history.replaceState(window.history.state, '', url.pathname + url.search); update({ projectId: value, canvasContext: undefined }) }}><SelectTrigger id="video-project"><SelectValue placeholder="选择项目" /></SelectTrigger><SelectContent>{projects.data?.items.map(project => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}</SelectContent></Select>{canvasContext && <Button size="sm" variant="ghost" asChild><Link to="/app/create/image" search={{ project: projectId }}>返回来源画布</Link></Button>}</div>
     </div>
     {catalog.error && <PageError error={catalog.error} retry={() => { void catalog.refetch() }} />}
     {(local.error || local.conflict) && <Alert><AlertTitle>{local.conflict ? '草稿已在其他页面更新' : '草稿暂未保留'}</AlertTitle><AlertDescription><p>{local.conflict ? '读取最新草稿后继续编辑，避免覆盖另一个页面的修改。' : local.error}</p><Button size="sm" variant="outline" onClick={() => { void local.reload() }}>读取最新草稿</Button></AlertDescription></Alert>}
@@ -336,7 +364,7 @@ export default function CreatePage() {
       if (trigger?.isConnected && !trigger.matches(':disabled')) trigger.focus()
     }} onSelect={asset => { if (pickerIndex === null) return; changeMaterial(pickerIndex, asset); setPickerIndex(null) }} />
     <RestoreTask taskId={fromTask} blocked={locked || !!pending || !!pendingError || !catalog.data} onApply={applyOriginalTask} />
-    <RestoreImageReference assetId={fromTask ? '' : fromImage} blocked={locked || !!pending || !!pendingError || !catalog.data || !modes.some(item => item.enabled && item.inputType === 'multi_image')} onApply={source => { const imageMode = modes.find(item => item.enabled && item.inputType === 'multi_image'); if (!imageMode) return; update({ modeId: imageMode.id, modelId: '', images: [source], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' }); setEstimate(null); toast.success('参考图片已带入，请检查提示词并重新预估。') }} />
+    <RestoreImageReference assetId={fromTask ? '' : fromImage} blocked={locked || !!pending || !!pendingError || !catalog.data || !modes.some(item => item.enabled && item.inputType === 'multi_image')} onApply={source => { const imageMode = modes.find(item => item.enabled && item.inputType === 'multi_image'); if (!imageMode) return; update({ projectId: incomingContext?.projectId || validContextId(search.get('project')) || projectId, canvasContext: incomingContext, modeId: imageMode.id, modelId: '', images: [source], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' }); setEstimate(null); toast.success('参考图片已带入，请检查提示词并重新预估。') }} />
     <Dialog open={confirm} onOpenChange={setConfirm}><DialogContent><DialogHeader><DialogTitle>确认生成这个镜头？</DialogTitle><DialogDescription>预估 ¥ {estimate?.billing.estimatedTotal.toFixed(2)}。提交时按当时有效价格扣费，图片与音频将在此时上传。</DialogDescription></DialogHeader><p className="line-clamp-4 text-sm leading-7">{draft.prompt}</p>{local.conflict && <p role="alert" className="text-sm text-destructive">草稿已在其他页面更新，请返回编辑并读取最新草稿。</p>}<DialogFooter><Button variant="outline" onClick={() => setConfirm(false)}>继续编辑</Button><Button disabled={locked || !canEstimate || !estimate?.available || !draft.prompt.trim() || !!pending || !!pendingError} onClick={() => { void submit() }}>确认并生成</Button></DialogFooter></DialogContent></Dialog>
   </div>
 }

@@ -36,6 +36,7 @@ type ImageTask struct {
 	ImageParams       ImageParams     `json:"imageParams"`
 	Results           []ImageResult   `json:"results"`
 	ProjectID         string          `json:"projectId"`
+	CanvasContext     *CanvasContext  `json:"canvasContext,omitempty"`
 	Cost              float64         `json:"cost"`
 	RefundAmount      float64         `json:"refundAmount"`
 	ThumbURL          string          `json:"thumbUrl"`
@@ -82,18 +83,32 @@ func (s *Store) CreateImageTask(ctx context.Context, userID int64, in ImageTaskI
 		return nil, invalidImageRequest(err.Error())
 	}
 	in.ModelCode = in.ModelID
+	if err := validateCanvasContext(in.ProjectID, in.CanvasContext); err != nil {
+		return nil, err
+	}
 	hash := imageRequestHash(in)
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
+	if err = lockTrash(ctx, tx, userID); err != nil {
+		return nil, err
+	}
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, fmt.Sprintf("sub2video:%d:%s", userID, in.ClientRequestID)); err != nil {
 		return nil, err
 	}
 	var existingID, existingOrder, existingHash string
 	err = tx.QueryRow(ctx, `SELECT t.public_id,o.public_id,t.image_request_hash FROM consumption_orders o JOIN generation_tasks t ON t.id=o.task_id WHERE o.user_id=$1 AND o.client_request_id=$2`, userID, in.ClientRequestID).Scan(&existingID, &existingOrder, &existingHash)
 	if err == nil {
+		scoped := *s
+		scoped.routeTx = tx
+		if err = scoped.TaskAvailable(ctx, userID, existingID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return nil, ErrTaskRemoved
+			}
+			return nil, err
+		}
 		if hash != existingHash {
 			return nil, ErrImageRequestConflict
 		}
@@ -110,12 +125,11 @@ func (s *Store) CreateImageTask(ctx context.Context, userID int64, in ImageTaskI
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return nil, err
 	}
-	var projectExists bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM projects WHERE public_id=$1 AND user_id=$2 AND trashed_at IS NULL)`, in.ProjectID, userID).Scan(&projectExists); err != nil {
-		return nil, err
-	}
-	if !projectExists {
+	var projectInternal int64
+	if err = tx.QueryRow(ctx, `SELECT id FROM projects WHERE public_id=$1 AND user_id=$2 AND trashed_at IS NULL AND purged_at IS NULL FOR UPDATE`, in.ProjectID, userID).Scan(&projectInternal); errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
 	}
 	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('sub2video:image-settings'))`); err != nil {
 		return nil, err
@@ -229,7 +243,17 @@ func scanImageTask(row interface{ Scan(...any) error }) (*ImageTask, error) {
 	return &t, nil
 }
 func (s *Store) GetImageTask(ctx context.Context, userID int64, id string) (*ImageTask, error) {
-	return scanImageTask(s.Pool.QueryRow(ctx, imageTaskSelect+`WHERE t.public_id=$1 AND t.user_id=$2 AND t.task_kind='image'`, id, userID))
+	task, err := scanImageTask(s.Pool.QueryRow(ctx, imageTaskSelect+`WHERE t.public_id=$1 AND t.user_id=$2 AND t.task_kind='image'`, id, userID))
+	if err != nil {
+		return nil, err
+	}
+	project, canvas, err := s.readCanvasContext(ctx, userID, id)
+	if err != nil {
+		return nil, err
+	}
+	task.ProjectID = project
+	task.CanvasContext = canvas
+	return task, nil
 }
 func (s *Store) ListImageTasks(ctx context.Context, userID int64, status, keyword, requestID string, page, pageSize int) ([]ImageTask, int, map[string]int, error) {
 	if page < 1 {
@@ -241,7 +265,7 @@ func (s *Store) ListImageTasks(ctx context.Context, userID int64, status, keywor
 	if pageSize > 100 {
 		pageSize = 100
 	}
-	filter := `WHERE t.user_id=$1 AND t.task_kind='image' AND ($2='' OR STRPOS(LOWER(t.title),LOWER($2))>0 OR STRPOS(LOWER(t.public_id),LOWER($2))>0) AND ($3='' OR t.client_request_id=$3)`
+	filter := `WHERE t.user_id=$1 AND t.task_kind='image' AND t.trashed_at IS NULL AND t.purged_at IS NULL AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.public_id=` + taskProjectSQL("t.") + ` AND p.user_id=t.user_id AND (p.trashed_at IS NOT NULL OR p.purged_at IS NOT NULL)) AND ($2='' OR STRPOS(LOWER(t.title),LOWER($2))>0 OR STRPOS(LOWER(t.public_id),LOWER($2))>0) AND ($3='' OR t.client_request_id=$3)`
 	args := []any{userID, strings.TrimSpace(keyword), requestID}
 	counts := map[string]int{"全部": 0, "排队中": 0, "生成中": 0, "已完成": 0, "失败": 0}
 	rows, err := s.Pool.Query(ctx, `SELECT t.status,COUNT(*) FROM generation_tasks t `+filter+` GROUP BY t.status`, args...)

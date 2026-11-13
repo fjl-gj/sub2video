@@ -18,6 +18,8 @@ import (
 
 func imageError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, store.ErrTaskRemoved):
+		response.Fail(c, 409, "TASK_REMOVED", store.ErrTaskRemoved.Error())
 	case errors.Is(err, store.ErrNotFound):
 		response.Fail(c, 404, "NOT_FOUND", "图片或项目不存在")
 	case errors.Is(err, store.ErrImageConflict):
@@ -146,6 +148,10 @@ func (h *ClientHandler) ListImages(c *gin.Context) {
 	response.OK(c, gin.H{"items": list, "total": total, "counts": counts, "page": page, "pageSize": size})
 }
 func (h *ClientHandler) GetImage(c *gin.Context) {
+	if err := h.Store.TaskAvailable(c.Request.Context(), middleware.CurrentUserID(c), c.Param("id")); err != nil {
+		trashError(c, err)
+		return
+	}
 	task, err := h.Store.GetImageTask(c.Request.Context(), middleware.CurrentUserID(c), c.Param("id"))
 	if err != nil {
 		imageError(c, err)
@@ -173,14 +179,20 @@ func imageTaskDTO(t *store.ImageTask, admin bool) gin.H {
 	} else {
 		failure = clientSafeFailureReason(t.Status, t.FailureReason, t.RefundAmount > 0)
 	}
-	return gin.H{"id": t.ID, "kind": "image", "title": t.Title, "mode": "图片创作", "modeId": "image", "modelId": t.ImageParams.ModelID, "status": t.Status, "progress": t.Progress, "prompt": t.Prompt, "sourceMeta": t.ImageParams.SourceMeta, "imageParams": t.ImageParams, "results": results, "projectId": t.ProjectID, "cost": t.Cost, "refundAmount": t.RefundAmount, "thumbUrl": url, "downloadUrl": func() string {
+	return gin.H{"id": t.ID, "kind": "image", "title": t.Title, "mode": "图片创作", "modeId": "image", "modelId": t.ImageParams.ModelID, "status": t.Status, "progress": t.Progress, "prompt": t.Prompt, "sourceMeta": t.ImageParams.SourceMeta, "imageParams": t.ImageParams, "results": results, "projectId": t.ProjectID, "canvasContext": t.CanvasContext, "cost": t.Cost, "refundAmount": t.RefundAmount, "thumbUrl": url, "downloadUrl": func() string {
 		if url != "" {
 			return url + "?download=true"
 		}
 		return ""
 	}(), "deliveryStatus": t.DeliveryStatus, "duration": "1 张", "durationSeconds": 0, "resolution": t.ImageParams.Size, "canCancel": t.CanCancel, "reviewRequired": t.ReviewRequired, "failureReason": failure, "savedToProject": t.SavedToProject, "clientRequestId": t.ClientRequestID, "time": t.UpdatedAt.Local().Format("01-02 15:04"), "createdAt": t.CreatedAt, "updatedAt": t.UpdatedAt}
 }
-func (h *ClientHandler) GetImageResult(c *gin.Context) { h.imageResult(c, middleware.CurrentUserID(c)) }
+func (h *ClientHandler) GetImageResult(c *gin.Context) {
+	if err := h.Store.TaskAvailable(c.Request.Context(), middleware.CurrentUserID(c), c.Param("id")); err != nil {
+		trashError(c, err)
+		return
+	}
+	h.imageResult(c, middleware.CurrentUserID(c))
+}
 func (h *AdminHandler) GetImageResult(c *gin.Context) {
 	var userID int64
 	if err := h.Store.Pool.QueryRow(c.Request.Context(), `SELECT user_id FROM generation_tasks WHERE public_id=$1 AND task_kind='image'`, c.Param("id")).Scan(&userID); err != nil {

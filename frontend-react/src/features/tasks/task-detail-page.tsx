@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
+import { refreshAssetQueries } from "@/lib/asset-invalidation";
 import { EmptyState, PageError, PageHeader } from "@/components/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -103,15 +104,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
       setSavedLocation(assetLocation(selectedProjectId, result.path));
       setSaveOpen(false);
       toast.success("已保存到资产");
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["task", id] }),
-        queryClient.invalidateQueries({ queryKey: ["tasks"] }),
-        queryClient.invalidateQueries({ queryKey: ["projects"] }),
-        queryClient.invalidateQueries({
-          queryKey: ["project-nodes", selectedProjectId],
-        }),
-        queryClient.invalidateQueries({ queryKey: ["storage"] }),
-      ]);
+      await refreshAssetQueries(queryClient, selectedProjectId, id);
     },
   });
 
@@ -185,7 +178,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
   return (
     <div className="space-y-6">
       <Button variant="ghost" size="sm" asChild>
-        <Link to="/app/tasks" search={search.kind === "image" || search.kind === "video" ? { kind: search.kind } : undefined}>
+        <Link to="/app/tasks" search={{ ...(search.kind === "image" || search.kind === "video" ? { kind: search.kind } : {}), ...(typeof search.project === "string" ? { project: search.project } : {}) }}>
           <ArrowLeft />
           返回任务
         </Link>
@@ -350,12 +343,13 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
                 <Button variant="ghost" asChild>
                   <Link
                     to={isImage ? "/app/create/image" : "/app/create"}
-                    search={{ fromTask: id }}
+                    search={{ fromTask: id, ...(data.projectId ? { project: data.projectId } : {}) }}
                   >
                     <SlidersHorizontal />
                     重新配置
                   </Link>
                 </Button>
+                {data.projectId && <Button variant="ghost" asChild><Link to="/app/create/image" search={{ project: data.projectId, focusTask: id }}>在画布中查看</Link></Button>}
               </div>
               {downloadError && (
                 <p className="text-sm text-destructive" role="alert">

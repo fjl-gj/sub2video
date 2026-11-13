@@ -34,7 +34,7 @@ func TestTaskKindFiltersShareKeywordStatusCountsAndPaginationIntegration(t *test
 		kind                                      string
 		total, queued, running, completed, failed int
 	}{{"", 8, 3, 1, 2, 2}, {"image", 4, 1, 1, 1, 1}, {"video", 4, 2, 0, 1, 1}} {
-		items, total, counts, err := env.store.ListTasksMatching(env.ctx, owner.ID, "全部", 1, 2, "kind-filter", tc.kind)
+		items, total, counts, err := env.store.ListTasksMatching(env.ctx, owner.ID, "全部", 1, 2, "kind-filter", tc.kind, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -46,11 +46,11 @@ func TestTaskKindFiltersShareKeywordStatusCountsAndPaginationIntegration(t *test
 				t.Fatalf("wrong kind on page: %q", item.Kind)
 			}
 		}
-		second, secondTotal, secondCounts, err := env.store.ListTasksMatching(env.ctx, owner.ID, "全部", 2, 2, "kind-filter", tc.kind)
+		second, secondTotal, secondCounts, err := env.store.ListTasksMatching(env.ctx, owner.ID, "全部", 2, 2, "kind-filter", tc.kind, "")
 		if err != nil || secondTotal != total || len(second) != 2 || second[0].ID == items[0].ID || secondCounts["全部"] != counts["全部"] {
 			t.Fatalf("kind=%q pagination drift: %v", tc.kind, err)
 		}
-		filtered, statusTotal, statusCounts, err := env.store.ListTasksMatching(env.ctx, owner.ID, "已完成", 1, 20, "kind-filter", tc.kind)
+		filtered, statusTotal, statusCounts, err := env.store.ListTasksMatching(env.ctx, owner.ID, "已完成", 1, 20, "kind-filter", tc.kind, "")
 		if err != nil || statusTotal != tc.completed || len(filtered) != tc.completed || statusCounts["全部"] != tc.total || statusCounts["失败"] != tc.failed {
 			t.Fatalf("kind=%q current status narrowed the counters: total=%d counts=%v err=%v", tc.kind, statusTotal, statusCounts, err)
 		}
@@ -73,7 +73,7 @@ func TestTaskKindFiltersShareKeywordStatusCountsAndPaginationIntegration(t *test
 		t.Fatal("unfiltered admin contract changed", err)
 	}
 	for _, invalid := range []string{"all", "Image", "audio", "image,video", " video "} {
-		if _, _, _, err := env.store.ListTasksMatching(env.ctx, owner.ID, "", 1, 20, "", invalid); !errors.Is(err, ErrInvalidTaskKind) {
+		if _, _, _, err := env.store.ListTasksMatching(env.ctx, owner.ID, "", 1, 20, "", invalid, ""); !errors.Is(err, ErrInvalidTaskKind) {
 			t.Fatalf("client accepted invalid kind=%q: %v", invalid, err)
 		}
 		if _, _, _, err := env.store.ListAdminTasks(env.ctx, "", "", 1, 20, invalid); !errors.Is(err, ErrInvalidTaskKind) {

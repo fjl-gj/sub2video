@@ -221,6 +221,7 @@ type ImageTaskInput struct {
 	Title           string                              `json:"title"`
 	Prompt          string                              `json:"prompt"`
 	ProjectID       string                              `json:"projectId"`
+	CanvasContext   *CanvasContext                      `json:"canvasContext,omitempty"`
 	ClientRequestID string                              `json:"clientRequestId"`
 	PricingRevision string                              `json:"pricingRevision"`
 	Preflight       func(context.Context, *Store) error `json:"-"`

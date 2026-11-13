@@ -145,6 +145,9 @@ func clientCreationError(err error) (int, string, string) {
 	if errors.Is(err, store.ErrImageRequestConflict) {
 		return http.StatusConflict, "IDEMPOTENCY_CONFLICT", store.ErrImageRequestConflict.Error()
 	}
+	if errors.Is(err, store.ErrTaskRemoved) {
+		return http.StatusConflict, "TASK_REMOVED", store.ErrTaskRemoved.Error()
+	}
 	if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrDirectorConflict) || errors.Is(err, store.ErrDirectorShotMissing) ||
 		errors.Is(err, store.ErrDirectorInvalid) || errors.Is(err, store.ErrDirectorReference) || errors.Is(err, store.ErrDirectorTask) || errors.Is(err, store.ErrDirectorSelection) {
 		return directorError(err)
@@ -244,6 +247,8 @@ func (h *ClientHandler) CreateTask(c *gin.Context) {
 		SourceMeta      store.SourceMeta       `json:"sourceMeta"`
 		ClientRequestID string                 `json:"clientRequestId"`
 		DirectorContext *store.DirectorContext `json:"directorContext,omitempty"`
+		ProjectID       string                 `json:"projectId,omitempty"`
+		CanvasContext   *store.CanvasContext   `json:"canvasContext,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
@@ -273,7 +278,7 @@ func (h *ClientHandler) CreateTask(c *gin.Context) {
 		Title:           req.Title,
 		Prompt:          req.Prompt,
 		SourceMeta:      req.SourceMeta,
-		DirectorContext: req.DirectorContext,
+		DirectorContext: req.DirectorContext, ProjectID: req.ProjectID, CanvasContext: req.CanvasContext,
 		Preflight: func(ctx context.Context, transactionStore *store.Store, route *store.ResolvedRoute) error {
 			if err := h.ensureCreationSupplier(ctx, transactionStore, route); err != nil {
 				return err
@@ -289,7 +294,7 @@ func (h *ClientHandler) CreateTask(c *gin.Context) {
 	payload := gin.H{
 		"task": gin.H{
 			"id": result.Task.ID, "title": result.Task.Title, "status": result.Task.Status,
-			"cost": result.Task.Cost, "mode": result.Task.Workflow,
+			"cost": result.Task.Cost, "mode": result.Task.Workflow, "projectId": result.Task.ProjectID, "canvasContext": result.Task.CanvasContext,
 		},
 		"order":            gin.H{"id": result.OrderID, "amount": result.Task.Cost, "currency": "CNY", "status": result.OrderStatus},
 		"wallet":           gin.H{"balance": result.Balance},
@@ -368,7 +373,7 @@ func (h *ClientHandler) ListTasks(c *gin.Context) {
 	user := middleware.CurrentUser(c)
 	page, _ := strconv.Atoi(c.Query("page"))
 	pageSize, _ := strconv.Atoi(c.Query("pageSize"))
-	items, total, counts, err := h.Store.ListTasksMatching(c.Request.Context(), user.ID, c.Query("status"), page, pageSize, c.Query("keyword"), kind)
+	items, total, counts, err := h.Store.ListTasksMatching(c.Request.Context(), user.ID, c.Query("status"), page, pageSize, c.Query("keyword"), kind, c.Query("projectId"))
 	if err != nil {
 		response.Fail(c, http.StatusInternalServerError, "INTERNAL", err.Error())
 		return
@@ -393,6 +398,10 @@ func (h *ClientHandler) ListTasks(c *gin.Context) {
 }
 
 func (h *ClientHandler) GetTask(c *gin.Context) {
+	if err := h.Store.TaskAvailable(c.Request.Context(), middleware.CurrentUserID(c), c.Param("id")); err != nil {
+		trashError(c, err)
+		return
+	}
 	if kind, err := h.Store.TaskKind(c.Request.Context(), c.Param("id")); err == nil && kind == "image" {
 		h.GetImage(c)
 		return
@@ -425,6 +434,10 @@ func (h *ClientHandler) GetTask(c *gin.Context) {
 }
 
 func (h *ClientHandler) CancelTask(c *gin.Context) {
+	if err := h.Store.TaskAvailable(c.Request.Context(), middleware.CurrentUserID(c), c.Param("id")); err != nil {
+		trashError(c, err)
+		return
+	}
 	user := middleware.CurrentUser(c)
 	task, refund, balance, err := h.Store.CancelTask(c.Request.Context(), user.ID, c.Param("id"))
 	if err != nil {
@@ -532,6 +545,10 @@ func (h *ClientHandler) ListTickets(c *gin.Context) {
 }
 
 func (h *ClientHandler) SaveTaskToProject(c *gin.Context) {
+	if err := h.Store.TaskAvailable(c.Request.Context(), middleware.CurrentUserID(c), c.Param("id")); err != nil {
+		trashError(c, err)
+		return
+	}
 	user := middleware.CurrentUser(c)
 	var req struct {
 		ProjectID string `json:"projectId"`
@@ -601,7 +618,7 @@ func taskListDTO(t *store.Task) gin.H {
 		if t.Status == "已完成" {
 			thumb = fmt.Sprintf("/api/v1/client/images/tasks/%s/result", t.ID)
 		}
-		return gin.H{"id": t.ID, "kind": "image", "title": t.Title, "mode": t.Workflow, "status": t.Status, "progress": t.Progress, "duration": "1 张", "durationSec": 0, "resolution": t.Resolution, "cost": t.Cost, "time": t.UpdatedAt.Local().Format("01-02 15:04"), "thumbUrl": thumb, "savedToProject": t.SavedToProject, "canCancel": t.CanCancel, "reviewRequired": t.ReviewRequired}
+		return gin.H{"id": t.ID, "kind": "image", "title": t.Title, "mode": t.Workflow, "status": t.Status, "progress": t.Progress, "duration": "1 张", "durationSec": 0, "resolution": t.Resolution, "cost": t.Cost, "time": t.UpdatedAt.Local().Format("01-02 15:04"), "thumbUrl": thumb, "savedToProject": t.SavedToProject, "canCancel": t.CanCancel, "reviewRequired": t.ReviewRequired, "projectId": t.ProjectID}
 	}
 	return gin.H{
 		"kind": taskKind(t.Kind),
@@ -609,7 +626,7 @@ func taskListDTO(t *store.Task) gin.H {
 		"progress": t.Progress, "duration": fmt.Sprintf("%d 秒", t.DurationSec),
 		"resolution": t.Resolution, "cost": t.Cost, "time": t.UpdatedAt.Local().Format("01-02 15:04"),
 		"thumbUrl": t.ThumbURL, "savedToProject": t.SavedToProject,
-		"canCancel": t.CanCancel, "reviewRequired": t.ReviewRequired,
+		"canCancel": t.CanCancel, "reviewRequired": t.ReviewRequired, "projectId": t.ProjectID,
 	}
 }
 
@@ -626,8 +643,8 @@ func clientTaskDetailDTO(task *store.ClientTaskDetail) gin.H {
 		failureReason = "提交结果正在核对，请勿重复提交；如需帮助请联系客服"
 	}
 	out := gin.H{
-		"kind": "video",
-		"id":   task.ID, "title": task.Title, "mode": task.Workflow, "status": task.Status,
+		"kind": "video", "projectId": task.ProjectID, "canvasContext": task.CanvasContext,
+		"id": task.ID, "title": task.Title, "mode": task.Workflow, "status": task.Status,
 		"progress": task.Progress, "duration": fmt.Sprintf("%d 秒", task.DurationSec),
 		"modeId": task.ModeID, "carrierId": task.CarrierID, "modelId": task.ModelID,
 		"prompt": task.Prompt, "sourceMeta": task.SourceMeta,

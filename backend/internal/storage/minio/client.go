@@ -151,16 +151,40 @@ func (c *Client) refreshGetURL(ctx context.Context, storedURL string, ttl time.D
 	if !c.Configured() || c.cli == nil {
 		return "", fmt.Errorf("minio not configured")
 	}
+	key, err := c.trustedObjectKey(storedURL)
+	if err != nil {
+		return "", err
+	}
+	return c.signGetURL(ctx, key, ttl, params)
+}
+
+func (c *Client) trustedObjectKey(storedURL string) (string, error) {
 	scheme := "http"
 	if c.Cfg.UseSSL {
 		scheme = "https"
 	}
 	endpointBase := (&url.URL{Scheme: scheme, Host: c.Cfg.Endpoint, Path: "/" + c.Cfg.Bucket}).String()
-	key, err := blob.TrustedObjectKey(storedURL, endpointBase, c.Cfg.PublicBase)
-	if err != nil {
-		return "", err
+	return blob.TrustedObjectKey(storedURL, endpointBase, c.Cfg.PublicBase)
+}
+
+// DeleteURL resolves a stored URL to the configured bucket, then deletes through
+// the SDK endpoint. No request is ever sent to the supplied URL or its query.
+func (c *Client) DeleteURL(ctx context.Context, storedURL string) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	return c.signGetURL(ctx, key, ttl, params)
+	if !c.Configured() || c.cli == nil {
+		return fmt.Errorf("minio not configured")
+	}
+	key, err := c.trustedObjectKey(storedURL)
+	if err != nil {
+		return err
+	}
+	err = c.cli.RemoveObject(ctx, c.Cfg.Bucket, key, minio.RemoveObjectOptions{})
+	if minio.ToErrorResponse(err).StatusCode == http.StatusNotFound {
+		return nil
+	}
+	return err
 }
 
 func (c *Client) PullURL(ctx context.Context, remoteURL, objectKey, contentType string) (string, error) {
