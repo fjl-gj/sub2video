@@ -77,7 +77,15 @@ baseline and do not override this revision.
   successful submission. Provenance and versions are selected-object details;
   generating another version preserves the explicitly selected current output.
   Refresh shared asset/task lists after saves without replacing a dirty canvas.
-- Assets expose a compact 项目列表 with selection and contextual trash actions.
+- Assets expose a compact single-column 项目列表 with selection and contextual trash actions.
+  Show up to a 208px project viewport; longer lists scroll within it using the
+  shared `scroll-surface` treatment. One to three projects keep their natural
+  height. Larger collections expose local project search and retain the same
+  list height while filtering, so the asset toolbar stays in place. Project
+  search never changes the selected project or filters its files. Initial or
+  explicit project selection may reveal its row within this viewport; background
+  data refreshes preserve manual list scrolling. Keep metadata and actions
+  compact, and stack row metadata on phones without horizontal overflow.
   The default project cannot be removed. 回收站 is reached from assets, without
   adding a main navigation entry. Completed/failed/cancelled task records can
   enter it after confirmation; active or uncertain tasks cannot. Projects with
