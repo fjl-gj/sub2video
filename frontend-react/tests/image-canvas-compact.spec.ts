@@ -33,7 +33,7 @@ async function mockCompactCanvas(page: Page, options?: { task?: boolean; refs?: 
   await page.route('**/api/v1/client/projects/prj_1/uploads?*', route => {
     uploads.push(route.request().url())
     if (failUpload) { failUpload = false; return route.fulfill({ status: 400, json: { message: '本次上传失败，请重试' } }) }
-    const item: AssetFile = { ...originalAsset, id: 'asset_uploaded', name: '参考图片.png', url: '/api/v1/client/assets/asset_uploaded' }
+    const item: AssetFile = { ...originalAsset, id: 'asset_uploaded', name: '参考图片.png', url: '/api/v1/client/projects/prj_1/files/asset_uploaded' }
     assets = [...assets, item]
     return route.fulfill({ json: { item, path: ['资产', '素材'] } })
   })

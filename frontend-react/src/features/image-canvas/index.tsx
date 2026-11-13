@@ -44,6 +44,20 @@ const modelPrice = (item: ImageModel) => {
   return prices.length ? `¥${Math.min(...prices).toFixed(2)}／张${Math.max(...prices) > Math.min(...prices) ? '起' : ''}` : '未定价'
 }
 
+type UploadAsset = { id: string; name: string; type: string; url: string }
+type UploadEntry = { key: string; file: File; status: 'pending' | 'uploading' | 'uploaded' | 'failed'; error?: string; asset?: UploadAsset; node?: CanvasItem }
+type UploadBatch = { id: string; projectId: string; userId: string; sessionId: string; purpose: 'canvas' | 'reference'; items: UploadEntry[]; skipped: number }
+
+function LocalUploadPreview({ file }: { file: File }) {
+  const [source, setSource] = useState('')
+  useEffect(() => {
+    const url = URL.createObjectURL(file)
+    setSource(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+  return source ? <img src={source} alt={file.name} loading="lazy" /> : null
+}
+
 export default function ImageCanvasPage() {
   const search = useSearch({ strict: false }) as Record<string, unknown>
   const [selectedProject, setSelectedProject] = useState(() => safeId(search.project))
@@ -127,10 +141,16 @@ function CanvasEditor({ projectId, projectList, initial, projectControls, fromTa
   const [saveAction, setSaveAction] = useState<{ item: CanvasItem; action: 'save' | 'reference' | 'video' } | null>(null)
   const [savingAsset, setSavingAsset] = useState(false)
   const [assetError, setAssetError] = useState('')
-  const [localFile, setLocalFile] = useState<File | null>(null)
   const [uploadPurpose, setUploadPurpose] = useState<'canvas' | 'reference'>('canvas')
-  const [localPreview, setLocalPreview] = useState('')
+  const [uploadBatch, setUploadBatch] = useState<UploadBatch | null>(null)
   const [uploading, setUploading] = useState(false)
+  const batchState = useRef<UploadBatch | null>(null)
+  const uploadGate = useRef(false)
+  const uploadMounted = useRef(true)
+  const uploadUser = useRef(auth.user?.id)
+  const uploadConflict = useRef(document.conflict)
+  uploadUser.current = auth.user?.id
+  uploadConflict.current = document.conflict
   const [restoreDismissed, setRestoreDismissed] = useState('')
   const [importDismissed, setImportDismissed] = useState('')
   const [focusDismissed, setFocusDismissed] = useState('')
@@ -146,7 +166,7 @@ function CanvasEditor({ projectId, projectList, initial, projectControls, fromTa
   const incomingAssets = useQuery({ queryKey: ['canvas-import-asset', projectId, fromAsset], queryFn: () => api.get<{ items: AssetFile[] }>(`/client/projects/${encodeURIComponent(projectId)}/assets`, { type: 'image' }), enabled: !!fromAsset && importDismissed !== fromAsset })
   const incomingAsset = incomingAssets.data?.items.find(item => item.id === fromAsset && item.type === 'image')
   const focusedTask = useQuery({ queryKey: ['task', focusTask], queryFn: () => api.get<CanvasTask>(`/client/tasks/${encodeURIComponent(focusTask)}`), enabled: !!focusTask && focusDismissed !== focusTask })
-  const locked = document.conflict || submitting || linkingVideo || !pendingReady || !!pending
+  const locked = document.conflict || submitting || linkingVideo || uploading || !pendingReady || !!pending
   const fingerprint = JSON.stringify([projectId, model?.id, size, quality, references])
   const quoteKey = useRef('')
   const hasQuote = !!estimate && quoteKey.current === fingerprint
@@ -179,12 +199,7 @@ function CanvasEditor({ projectId, projectList, initial, projectControls, fromTa
     return () => { active = false }
   }, [pendingKey])
 
-  useEffect(() => {
-    if (!localFile) { setLocalPreview(''); return }
-    const path = URL.createObjectURL(localFile)
-    setLocalPreview(path)
-    return () => URL.revokeObjectURL(path)
-  }, [localFile])
+  useEffect(() => { uploadMounted.current = true; return () => { uploadMounted.current = false } }, [])
 
   const onPreview = useCallback((item: CanvasItem) => setPreview(item), [])
   const nodeActions = useRef({ download, asset: revealAsset, inspect: setInspect })
@@ -292,7 +307,7 @@ function CanvasEditor({ projectId, projectList, initial, projectControls, fromTa
     setSelection([])
   }
   function chooseUpload(purpose: 'canvas' | 'reference') {
-    if (document.conflict || purpose === 'reference' && (locked || references.length >= (catalog.data?.maxReferences || 4))) return
+    if (uploadGate.current || document.conflict || purpose === 'reference' && (locked || references.length >= (catalog.data?.maxReferences || 4))) return
     setUploadPurpose(purpose)
     fileInput.current?.click()
   }
@@ -427,25 +442,104 @@ function CanvasEditor({ projectId, projectList, initial, projectControls, fromTa
     finally { setSavingAsset(false) }
   }
   function chooseFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
+    const files = Array.from(event.target.files || [])
     event.target.value = ''
-    if (!file) return
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024 || !file.size) { toast.error('请选择12MB以内的JPG、PNG或WebP图片'); return }
-    setAssetError(''); setLocalFile(file)
+    if (!files.length || uploadGate.current || !auth.user || document.conflict) return
+    const eligible = files.filter(file => ['image/jpeg', 'image/png', 'image/webp'].includes(file.type) && file.size > 0 && file.size <= 12 * 1024 * 1024)
+    if (!eligible.length) { toast.error('请选择12MB以内的JPG、PNG或WebP图片'); return }
+    const remaining = uploadPurpose === 'canvas' ? Math.max(0, 200 - document.latest.current.nodes.length) : Math.max(0, Math.min(4, catalog.data?.maxReferences ?? 4) - (document.latest.current.draft?.sourceMeta?.refs?.length || 0))
+    if (!remaining) { toast.error(uploadPurpose === 'canvas' ? '画布最多200项，请先移除部分内容' : '参考图片已达到当前上限'); return }
+    const accepted = eligible.slice(0, remaining)
+    const batch: UploadBatch = { id: requestId(), projectId, userId: auth.user.id, sessionId: getAuthSession().id, purpose: uploadPurpose, skipped: files.length - accepted.length, items: accepted.map(file => ({ key: requestId(), file, status: 'pending' })) }
+    replaceUploadBatch(batch); setAssetError('')
+  }
+  function replaceUploadBatch(batch: UploadBatch | null) {
+    batchState.current = batch
+    if (uploadMounted.current) setUploadBatch(batch)
+  }
+  function ownsUpload(batch: UploadBatch) {
+    return uploadMounted.current && batchState.current?.id === batch.id && batch.projectId === projectId && uploadUser.current === batch.userId && getAuthSession().id === batch.sessionId
+  }
+  function updateUploadEntry(batch: UploadBatch, key: string, patch: Partial<UploadEntry>) {
+    if (!ownsUpload(batch)) return
+    const current = batchState.current!
+    replaceUploadBatch({ ...current, items: current.items.map(item => item.key === key ? { ...item, ...patch } : item) })
   }
   async function uploadFile() {
-    if (!localFile || uploading || document.conflict || uploadPurpose === 'reference' && (locked || references.length >= (catalog.data?.maxReferences || 4))) return
+    const batch = batchState.current
+    if (!batch || uploadGate.current || !ownsUpload(batch) || document.conflict || batch.purpose === 'reference' && locked) return
+    uploadGate.current = true
     setUploading(true); setAssetError('')
     try {
-      const form = new FormData(); form.append('file', localFile)
-      const result = await api.upload<{ item: { id: string; name: string } }>(`/client/projects/${encodeURIComponent(projectId)}/uploads?path=${encodeURIComponent('资产/素材')}`, form)
-      if (!result.item?.id) throw new Error('上传未返回有效素材编号，请重试。')
-      if (uploadPurpose === 'reference') addReference(result.item.id)
-      else addItem({ assetId: result.item.id, assetProjectId: projectId, text: result.item.name })
-      setLocalFile(null)
-      await refreshAssetQueries(client, projectId)
-    } catch (cause) { setAssetError(errorMessage(cause)) }
-    finally { setUploading(false) }
+      const waiting = batch.items.filter(item => item.status !== 'uploaded')
+      const known = new Set(batch.items.flatMap(item => item.asset ? [item.asset.id] : []))
+      const existingRefs = (document.latest.current.draft?.sourceMeta?.refs || []).filter(reference => reference.type !== 'asset' || !known.has(reference.id))
+      const limit = Math.min(4, catalog.data?.maxReferences ?? 4)
+      if (batch.purpose === 'canvas' && document.latest.current.nodes.length + waiting.length > 200) throw new Error('画布最多200项，请重新选择可容纳的图片。')
+      if (batch.purpose === 'reference' && existingRefs.length + batch.items.length > limit) throw new Error(`参考图最多${limit}张，请重新选择剩余位置可容纳的图片。`)
+      if (batch.purpose === 'canvas' && !batch.items[0]?.node) {
+        const columns = Math.min(4, Math.ceil(Math.sqrt(batch.items.length)))
+        const point = selected ? { x: selected.x + selected.width + 32, y: selected.y } : centerPosition()
+        const x = batch.items.length > 1 ? Math.max(point.x, ...document.latest.current.nodes.map(node => node.x + node.width + 32)) : point.x
+        replaceUploadBatch({ ...batch, items: batch.items.map((item, index) => ({ ...item, node: { id: `node_${requestId()}`, type: 'image', x: x + index % columns * 288, y: point.y + Math.floor(index / columns) * 344, width: 256, height: 312 } })) })
+      }
+      for (const queued of waiting) {
+        if (!ownsUpload(batch)) break
+        const entry = batchState.current!.items.find(item => item.key === queued.key)!
+        let asset = entry.asset
+        updateUploadEntry(batch, entry.key, { status: 'uploading', error: undefined })
+        try {
+          if (uploadConflict.current) throw new Error('画布已在其他页面更新，请先读取最新版本。')
+          if (!asset) {
+            const form = new FormData(); form.append('file', entry.file)
+            const result = await api.upload<{ item: UploadAsset; path: string[] }>(`/client/projects/${encodeURIComponent(batch.projectId)}/uploads?path=${encodeURIComponent('资产/素材')}`, form)
+            if (!ownsUpload(batch)) break
+            const item = result.item
+            if (!safeId(item?.id) || item.type !== 'image' || typeof item.name !== 'string' || !item.name.trim() || item.url !== `/api/v1/client/projects/${encodeURIComponent(batch.projectId)}/files/${encodeURIComponent(item.id)}` || !Array.isArray(result.path) || result.path.length !== 2 || result.path[0] !== '资产' || result.path[1] !== '素材') throw new Error('上传返回信息不匹配，请先核对项目资产后重试。')
+            if (batchState.current!.items.some(other => other.key !== entry.key && other.asset?.id === item.id)) throw new Error('上传返回了重复素材编号，请先核对项目资产后重试。')
+            asset = item
+          }
+          if (uploadConflict.current) throw new Error('图片已存资产，画布存在冲突，请先读取最新版本。')
+          if (batch.purpose === 'canvas') {
+            if (document.latest.current.nodes.length >= 200) throw new Error('图片已存资产，画布已达到200项。')
+            document.setNodes(items => items.some(item => item.id === entry.node!.id) ? items : [...items, { ...entry.node!, assetId: asset!.id, assetProjectId: batch.projectId, text: asset!.name }])
+          }
+          updateUploadEntry(batch, entry.key, { status: 'uploaded', asset })
+        } catch (cause) {
+          if (!ownsUpload(batch)) break
+          updateUploadEntry(batch, entry.key, { status: 'failed', asset, error: errorMessage(cause) })
+        }
+      }
+      if (!ownsUpload(batch)) return
+      const completed = batchState.current!
+      const succeeded = completed.items.filter(item => item.status === 'uploaded' && item.asset)
+      if (batch.purpose === 'reference' && succeeded.length) {
+        const ids = new Set(succeeded.map(item => item.asset!.id))
+        const previous = (document.latest.current.draft?.sourceMeta?.refs || []).filter(item => item.type !== 'asset' || !ids.has(item.id))
+        if (previous.length + succeeded.length > limit || uploadConflict.current) throw new Error('图片已存资产，参考图位置已变化，请从项目资产重新选择。')
+        document.setDraft({ sourceMeta: { refs: [...previous, ...succeeded.map(item => ({ type: 'asset' as const, id: item.asset!.id }))] } })
+        setComposerExpanded(true)
+      }
+      const saved = await document.save()
+      if (!ownsUpload(batch)) return
+      if (!saved) throw new Error('图片已上传，画布暂未保存；可关闭后重试保存。')
+      await refreshAssetQueries(client, batch.projectId)
+      if (!ownsUpload(batch)) return
+      if (completed.items.every(item => item.status === 'uploaded')) {
+        replaceUploadBatch(null)
+        if (batch.purpose === 'canvas') {
+          setSelection(succeeded.map(item => item.node!.id))
+          if (batch.items.length > 1) window.requestAnimationFrame(() => { if (uploadMounted.current && getAuthSession().id === batch.sessionId) void flow.fitView({ nodes: succeeded.map(item => ({ id: item.node!.id })), padding: .2, maxZoom: 1 }) })
+        }
+      } else if (completed.items.length === 1) setAssetError(completed.items[0].error || '上传失败，请重试。')
+    } catch (cause) { if (ownsUpload(batch)) setAssetError(errorMessage(cause)) }
+    finally {
+      uploadGate.current = false
+      if (uploadMounted.current) {
+        setUploading(false)
+        if (batchState.current?.id === batch.id && !ownsUpload(batch)) replaceUploadBatch(null)
+      }
+    }
   }
   async function download(item: CanvasItem) {
     try {
@@ -509,7 +603,7 @@ function CanvasEditor({ projectId, projectList, initial, projectControls, fromTa
           <div className="image-canvas-composer-actions"><Button variant="outline" disabled={!canGenerate || estimating} onClick={() => { void estimatePrice() }}>{estimating ? <Loader2 className="animate-spin" /> : <RefreshCw />}预估费用</Button><Button disabled={!canGenerate || !hasQuote} onClick={() => setConfirm(true)}>{hasQuote ? `¥${Number(estimate!.billing.estimatedTotal).toFixed(2)} · 生成` : '生成图片'}<ArrowRight /></Button></div>
       </>}
     </div>
-    <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" onChange={chooseFile} className="sr-only" aria-label={uploadPurpose === 'reference' ? '选择参考图片文件' : '选择画布图片文件'} />
+    <input ref={fileInput} type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={chooseFile} className="sr-only" aria-label={uploadPurpose === 'reference' ? '选择参考图片文件' : '选择画布图片文件'} />
     <AssetPicker key={`${projectId}:${assetPurpose}`} open={assetPicker} onOpenChange={setAssetPicker} onSelect={selectAsset} initialProjectId={projectId} title={assetPurpose === 'canvas' ? '添加项目资产到画布' : '选择参考图片'} allowAllImages={assetPurpose === 'canvas'} />
     <Dialog open={!!inspect} onOpenChange={open => { if (!open) setInspect(null) }}><DialogContent className="image-canvas-inspection"><DialogHeader><DialogTitle>来源与版本</DialogTitle></DialogHeader>
       <div className="image-canvas-inspection-body scroll-surface">
@@ -538,7 +632,10 @@ function CanvasEditor({ projectId, projectList, initial, projectControls, fromTa
       <DialogFooter><Button variant="outline" onClick={dismissAssetImport}>取消</Button><Button disabled={!incomingAsset || document.conflict || assetAction === 'reference' && (locked || /\.gif$/i.test(incomingAsset?.name || '') || references.length >= (catalog.data?.maxReferences || 4))} onClick={importAsset}>{assetAction === 'reference' ? '确认用作参考' : '添加到画布'}</Button></DialogFooter>
     </DialogContent></Dialog>
     <Dialog open={!!saveAction} onOpenChange={value => { if (!savingAsset && !value) setSaveAction(null) }}><DialogContent><DialogHeader><DialogTitle>{saveAction?.action === 'reference' ? '保存图片并用作参考' : saveAction?.action === 'video' ? '保存图片并创作视频' : saveAction?.item.type === 'video' ? '保存视频到资产' : '保存图片到资产'}</DialogTitle><DialogDescription>保存到当前项目，计入资产存储空间。</DialogDescription></DialogHeader>{assetError && <p className="image-canvas-error" role="alert">{assetError}</p>}<DialogFooter><Button variant="outline" disabled={savingAsset} onClick={() => setSaveAction(null)}>取消</Button><Button disabled={savingAsset} onClick={() => { void saveAsset() }}>{savingAsset && <Loader2 className="animate-spin" />}确认保存</Button></DialogFooter></DialogContent></Dialog>
-    <Dialog open={!!localFile} onOpenChange={value => { if (!uploading && !value) setLocalFile(null) }}><DialogContent><DialogHeader><DialogTitle>{uploadPurpose === 'reference' ? '上传参考图片' : '上传图片到画布'}</DialogTitle><DialogDescription>{uploadPurpose === 'reference' ? '保存到当前项目素材，用作生成参考。' : '图片将保存到当前项目素材，计入资产存储空间。'}</DialogDescription></DialogHeader>{localPreview && <div className="image-canvas-upload-preview"><img src={localPreview} alt={localFile?.name || '待上传图片'} /></div>}<p className="image-canvas-file-name">{localFile?.name}</p>{assetError && <p className="image-canvas-error" role="alert">{assetError}</p>}<DialogFooter><Button variant="outline" disabled={uploading} onClick={() => setLocalFile(null)}>取消</Button><Button disabled={uploading || document.conflict || uploadPurpose === 'reference' && (locked || references.length >= (catalog.data?.maxReferences || 4))} onClick={() => { void uploadFile() }}>{uploading && <Loader2 className="animate-spin" />}{uploadPurpose === 'reference' ? '上传并用作参考' : '上传并添加'}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={!!uploadBatch} onOpenChange={value => { if (!uploadGate.current && !value) replaceUploadBatch(null) }}><DialogContent className={uploadBatch && uploadBatch.items.length > 1 ? 'image-canvas-batch-upload' : undefined}><DialogHeader><DialogTitle>{uploadBatch?.purpose === 'reference' ? '上传参考图片' : '上传图片到画布'}</DialogTitle><DialogDescription>{uploadBatch?.purpose === 'reference' ? '保存到当前项目素材，用作生成参考。' : '图片将保存到当前项目素材，计入资产存储空间。'}</DialogDescription></DialogHeader>
+      {uploadBatch && uploadBatch.items.length > 1 ? <><p role="status">{uploading ? uploadBatch.items.some(item => item.status === 'uploading') ? `正在上传 ${uploadBatch.items.findIndex(item => item.status === 'uploading') + 1} / ${uploadBatch.items.length}` : `正在保存 ${uploadBatch.items.length} / ${uploadBatch.items.length}` : `${uploadBatch.items.filter(item => item.status === 'uploaded').length} / ${uploadBatch.items.length} 张已上传`}</p><div className="image-canvas-upload-list scroll-surface">{uploadBatch.items.map(item => <figure key={item.key}><div><LocalUploadPreview file={item.file} /></div><figcaption title={item.file.name}>{item.file.name}</figcaption><p className={item.status === 'failed' ? 'image-canvas-error' : undefined}>{item.status === 'uploaded' ? '已上传' : item.status === 'uploading' ? '正在上传' : item.status === 'failed' ? item.error : '待上传'}</p></figure>)}</div></> : uploadBatch?.items[0] && <><div className="image-canvas-upload-preview"><LocalUploadPreview file={uploadBatch.items[0].file} /></div><p className="image-canvas-file-name">{uploadBatch.items[0].file.name}</p></>}
+      {!!uploadBatch?.skipped && <p role="alert" className="image-canvas-error">未加入 {uploadBatch.skipped} 张：{uploadBatch.purpose === 'reference' ? '超过参考图剩余位置，或格式、大小不符合要求。' : '超过画布200项容量，或格式、大小不符合要求。'}</p>}
+      {assetError && <p className="image-canvas-error" role="alert">{assetError}</p>}<DialogFooter><Button variant="outline" disabled={uploading} onClick={() => replaceUploadBatch(null)}>{uploadBatch?.items.some(item => item.status === 'uploaded') ? '关闭' : '取消'}</Button>{uploadBatch?.items.every(item => item.status === 'uploaded') ? <Button onClick={() => replaceUploadBatch(null)}>完成</Button> : <Button disabled={uploading || document.conflict || !uploadBatch || !ownsUpload(uploadBatch) || uploadBatch.purpose === 'reference' && locked} onClick={() => { void uploadFile() }}>{uploading && <Loader2 className="animate-spin" />}{uploadBatch && uploadBatch.items.length > 1 && uploadBatch.items.some(item => item.status === 'failed') ? '重试失败项' : uploadBatch?.purpose === 'reference' ? '上传并用作参考' : '上传并添加'}</Button>}</DialogFooter></DialogContent></Dialog>
     <Dialog open={!!fromTask && restoreDismissed !== fromTask} onOpenChange={value => { if (!value) setRestoreDismissed(fromTask) }}><DialogContent><DialogHeader><DialogTitle>使用原图片参数</DialogTitle><DialogDescription>应用后会替换当前提示词、模型、尺寸和参考图，请重新预估。</DialogDescription></DialogHeader>{original.error ? <PageError error={original.error} retry={() => { void original.refetch() }} /> : <p>{original.data?.prompt || '正在读取任务…'}</p>}<DialogFooter><Button variant="outline" onClick={() => setRestoreDismissed(fromTask)}>保留当前参数</Button><Button disabled={locked || !original.data?.imageParams} onClick={() => { const task = original.data!; document.setDraft({ prompt: task.prompt || '', modelId: task.imageParams.modelId, size: task.imageParams.size, quality: task.imageParams.quality, sourceMeta: task.imageParams.sourceMeta }); if (!document.value.nodes.some(item => item.taskId === task.id)) addItem({ taskId: task.id, text: task.title }); setRestoreDismissed(fromTask) }}>应用原参数</Button></DialogFooter></DialogContent></Dialog>
   </section>
 }

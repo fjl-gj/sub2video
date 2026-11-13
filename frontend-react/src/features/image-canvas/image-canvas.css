@@ -79,6 +79,14 @@
 .image-canvas-file-name { overflow-wrap: anywhere; }
 .image-canvas-upload-preview { display: flex; height: 12rem; min-width: 0; align-items: center; justify-content: center; }
 .image-canvas-upload-preview img { max-width: 100%; height: 100%; object-fit: contain; }
+.image-canvas-batch-upload { display: flex; flex-direction: column; overflow: hidden; }
+.image-canvas-batch-upload > :not(.image-canvas-upload-list) { flex-shrink: 0; }
+.image-canvas-upload-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; min-height: 0; max-height: min(45dvh, 24rem); overflow-y: auto; }
+.image-canvas-upload-list figure { display: grid; min-width: 0; align-content: start; gap: .25rem; }
+.image-canvas-upload-list figure > div { height: 6rem; }
+.image-canvas-upload-list img { width: 100%; height: 100%; object-fit: contain; }
+.image-canvas-upload-list figcaption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; }
+.image-canvas-upload-list figure > p { font-size: .75rem; overflow-wrap: anywhere; }
 .image-canvas-assets { position: absolute; z-index: 8; top: 5rem; right: 1rem; display: flex; flex-direction: column; width: 20rem; max-width: calc(100% - 6rem); max-height: calc(100% - 10rem); padding: .5rem; border: 1px solid var(--border); border-radius: 1rem; background: var(--card); box-shadow: var(--shadow-float); }
 .image-canvas-assets > header { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding-left: .5rem; }
 .image-canvas-assets h2 { font-size: 1rem; line-height: 1.5; font-weight: 600; }

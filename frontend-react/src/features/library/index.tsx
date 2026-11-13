@@ -24,7 +24,9 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import axios from "axios";
 import { api, errorMessage } from "@/lib/api";
+import { getAuthSession, onAuthSessionChange } from "@/lib/auth-session";
 import { refreshAssetQueries } from "@/lib/asset-invalidation";
 import { EmptyState, PageError, PageHeader } from "@/components/page-shell";
 import { Badge } from "@/components/ui/badge";
@@ -65,6 +67,19 @@ import type {
   StorageUsage,
 } from "./types";
 import "./library.css";
+
+type UploadIssue = { file: File; message: string; retryable: boolean };
+type UploadBatch = {
+  files: File[];
+  issues: UploadIssue[];
+  target: string;
+  destination: string[];
+  sessionId: string;
+  completed: number;
+  total: number;
+  viewVersion: number;
+  toastId?: string | number;
+};
 
 function initialLocation() {
   const params = new URLSearchParams(window.location.search);
@@ -162,8 +177,24 @@ export function AssetsPage() {
   const [preview, setPreview] = useState<AssetFile | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AssetFile | null>(null);
   const [downloadingId, setDownloadingId] = useState("");
+  const [uploading, setUploading] = useState(false);
   const uploadInput = useRef<HTMLInputElement>(null);
+  const uploadLock = useRef(false);
+  const uploadViewVersion = useRef(0);
+  const uploadActive = useRef(true);
+  const uploadToasts = useRef(new Set<string | number>());
   const openingDeleteDialog = useRef(false);
+  useEffect(() => {
+    uploadActive.current = true;
+    const dismiss = () => {
+      for (const id of uploadToasts.current) toast.dismiss(id);
+      uploadToasts.current.clear();
+    };
+    const unsubscribe = onAuthSessionChange((next, previous) => {
+      if (next.id !== previous.id) dismiss();
+    });
+    return () => { uploadActive.current = false; unsubscribe(); dismiss(); };
+  }, []);
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setKeyword(search.trim());
@@ -208,6 +239,7 @@ export function AssetsPage() {
     enabled: !!projectId && !!keyword,
   });
   function navigate(nextPath: string[], nextProject = projectId) {
+    uploadViewVersion.current++;
     setLocation({ project: nextProject, path: nextPath, keyword: "" });
     updateLocation(nextProject, nextPath);
     setSearch("");
@@ -236,36 +268,61 @@ export function AssetsPage() {
       await invalidate(result.project.id);
     },
   });
-  const upload = useMutation({
-    mutationFn: async ({
-      file,
-      destination,
-      target,
-    }: {
-      file: File;
-      destination: string[];
-      target: string;
-    }) => {
-      if (!target) throw new Error("请先选择项目");
-      if (!file.size || file.size > 12 * 1024 * 1024)
-        throw new Error("请选择 12MB 以内的文件");
-      const form = new FormData();
-      form.append("file", file);
-      return api.upload<{ item: AssetFile; path: string[] }>(
-        "/client/projects/" +
-          encodeURIComponent(target) +
-          "/uploads?" +
-          new URLSearchParams({ path: destination.join("/") }),
-        form,
-      );
-    },
-    onSuccess: async (result, variables) => {
-      navigate(result.path, variables.target);
-      toast.success("素材已上传");
-      await invalidate(variables.target);
-    },
-    onError: (error) => toast.error(errorMessage(error, "上传失败，请重试")),
-  });
+  async function uploadBatch(batch: UploadBatch) {
+    const current = () => uploadActive.current && getAuthSession().id === batch.sessionId;
+    if (!current()) { if (batch.toastId !== undefined) toast.dismiss(batch.toastId); return; }
+    if (uploadLock.current || !batch.files.length) return;
+    uploadLock.current = true;
+    setUploading(true);
+    const failures = batch.issues.filter((issue) => !issue.retryable);
+    const files = batch.files;
+    try {
+      for (const [index, file] of files.entries()) {
+        if (!current()) return;
+        batch.toastId = toast.loading(`正在上传 ${index + 1}/${files.length}`, { id: batch.toastId, description: file.name, action: undefined });
+        uploadToasts.current.add(batch.toastId);
+        try {
+          if (!file.size || file.size > 12 * 1024 * 1024) throw new Error("请选择非空且不超过 12MB 的文件");
+          const form = new FormData();
+          form.append("file", file);
+          const result = await api.upload<{ item: AssetFile; path: string[] }>(
+            `/client/projects/${encodeURIComponent(batch.target)}/uploads?` + new URLSearchParams({ path: batch.destination.join("/") }), form,
+          );
+          if (!current()) return;
+          const item = result?.item;
+          if (!item || typeof item.id !== "string" || !item.id.trim() || !Array.isArray(result.path)
+            || result.path.length !== batch.destination.length || result.path.some((part, at) => part !== batch.destination[at])
+            || item.url !== `/api/v1/client/projects/${encodeURIComponent(batch.target)}/files/${encodeURIComponent(item.id)}`) {
+            throw new Error("上传结果未确认，请先核对原项目目录");
+          }
+          batch.completed++;
+        } catch (cause) {
+          if (!current()) return;
+          const retryable = axios.isAxiosError(cause) && !!cause.response;
+          const message = axios.isAxiosError(cause) && !cause.response ? "上传结果未确认，请先核对原项目目录" : errorMessage(cause, "上传失败，请重试");
+          failures.push({ file, message, retryable });
+        }
+      }
+      batch.issues = failures;
+      batch.files = failures.filter((issue) => issue.retryable).map((issue) => issue.file);
+      if (!current()) return;
+      await invalidate(batch.target);
+      if (!current()) return;
+      if (batch.completed && uploadViewVersion.current === batch.viewVersion) navigate(batch.destination, batch.target);
+      const message = `已上传 ${batch.completed}/${batch.total} 个素材`;
+      if (!failures.length) toast.success(message, { id: batch.toastId, description: undefined, action: undefined, duration: 5000 });
+      else toast.error(`${message}，${failures.length} 个失败`, {
+        id: batch.toastId,
+        duration: Infinity,
+        description: failures.map((issue) => `${issue.file.name}：${issue.message}`).join("；"),
+        action: batch.files.length ? { label: "仅重试失败", onClick: (event) => { event.preventDefault(); void uploadBatch(batch); } } : undefined,
+      });
+    } finally {
+      if (!current() && batch.toastId !== undefined) toast.dismiss(batch.toastId);
+      uploadLock.current = false;
+      if (uploadActive.current) setUploading(false);
+    }
+  }
   const deleteFile = useMutation({
     mutationFn: ({ fileId, target }: { fileId: string; target: string }) =>
       api.delete(
@@ -281,12 +338,13 @@ export function AssetsPage() {
     },
   });
   function selectUpload(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files ?? []);
     event.target.value = "";
-    if (file)
-      upload.mutate({
-        file,
-        destination: path.length ? path : ["资产", "素材"],
+    if (!files.length || uploadLock.current) return;
+    if (!projectId) { toast.error("请先选择项目"); return; }
+    void uploadBatch({
+        files, issues: [], completed: 0, total: files.length, sessionId: getAuthSession().id, viewVersion: uploadViewVersion.current,
+        destination: [...(path.length ? path : ["资产", "素材"])],
         target: projectId,
       });
   }
@@ -339,10 +397,10 @@ export function AssetsPage() {
               onCreated={(next) => navigate(next)}
             />
             <Button
-              disabled={!projectId || upload.isPending}
+              disabled={!projectId || uploading}
               onClick={() => uploadInput.current?.click()}
             >
-              {upload.isPending ? (
+              {uploading ? (
                 <Loader2 className="animate-spin" />
               ) : (
                 <Upload />
@@ -356,6 +414,8 @@ export function AssetsPage() {
       <input
         ref={uploadInput}
         type="file"
+        multiple
+        disabled={uploading || !projectId}
         className="hidden"
         aria-label="选择上传素材"
         accept=".jpg,.jpeg,.png,.webp,.gif,.mp4,.mp3,.wav"
@@ -387,10 +447,10 @@ export function AssetsPage() {
             aria-label="搜索当前项目全部文件"
             placeholder="搜索整个项目的文件"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => { uploadViewVersion.current++; setSearch(event.target.value); }}
           />
         </div>
-        <Select value={type} onValueChange={setType}>
+        <Select value={type} onValueChange={(value) => { uploadViewVersion.current++; setType(value); }}>
           <SelectTrigger className="w-32" aria-label="文件类型">
             <SelectValue />
           </SelectTrigger>
@@ -515,7 +575,7 @@ export function AssetsPage() {
                     <Button
                       variant="outline"
                       onClick={() => uploadInput.current?.click()}
-                      disabled={upload.isPending}
+                      disabled={uploading}
                     >
                       <Upload />
                       上传素材

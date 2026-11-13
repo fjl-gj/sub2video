@@ -82,6 +82,18 @@ baseline and do not override this revision.
   briefly: no refund, financial records and separately saved assets are retained.
   On phones, the empty asset state uses its component's own interior spacing;
   do not add a second outer padding block below the project list and filters.
+- Local upload pickers support multiple files. Project assets upload each file to
+  the original project/directory in sequence, show batch progress, and retain
+  successful files when others fail. Retry only the explicitly failed files;
+  an unknown receipt requires checking the project before another upload. Do not
+  navigate on every file or move a user who changed their project/search view.
+  Canvas imports use one confirmation, a compact scrollable file grid and an
+  independent non-overlapping node per image, within the 200-node capacity.
+  Reference uploads remain separate from canvas imports: AI-Image accepts the
+  configured reference capacity (currently four), AI-Video uses actual model
+  options, and first/last frame replacement stays single-slot. Report omitted
+  files instead of silently discarding them. Cancel before confirmation uploads
+  nothing. A session/project change cannot apply late batch results elsewhere.
 - Both portal account menus open 个人资料 within their own authenticated portal.
   Use the standard 640px single-column form: account ID, email and registration
   date are read-only; nickname is editable and synchronizes with the account menu.

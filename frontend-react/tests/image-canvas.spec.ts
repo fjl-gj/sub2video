@@ -54,7 +54,7 @@ async function mockCanvas(page: Page, options?: { empty?: boolean; lostResponse?
   await page.route('**/api/v1/client/assets/asset_canvas', route => route.fulfill({ body: png, contentType: 'image/png' }))
   await page.route('**/api/v1/client/projects/prj_1/uploads?*', route => {
     writes.push({ path: '/upload', body: {} })
-    return route.fulfill({ json: { item: { id: 'asset_canvas', name: '上传图片.png', type: 'image' }, path: ['资产', '素材'] } })
+    return route.fulfill({ json: { item: { id: 'asset_canvas', name: '上传图片.png', type: 'image', url: '/api/v1/client/projects/prj_1/files/asset_canvas' }, path: ['资产', '素材'] } })
   })
   return { writes, saved, getDocument: () => document }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent } from 'react'
 import axios from 'axios'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
@@ -58,6 +58,7 @@ export default function CreatePage() {
   const ratio = retained ? retained.ratio : settings?.aspectRatios.includes(draft.ratio) ? draft.ratio : settings?.aspectRatios[0] || ''
   const generateAudio = retained ? retained.generateAudio : !!settings?.supportsGeneratedAudio && draft.generateAudio
   function update(patch: Partial<typeof draft>) {
+    referenceRevision.current++
     if (settings && (patch.modeId !== undefined && patch.modeId !== mode?.id || patch.modelId !== undefined && patch.modelId !== draft.modelId)) {
       setRetainedSettings({ value: settings, duration, resolution, ratio, generateAudio })
     }
@@ -73,6 +74,7 @@ export default function CreatePage() {
   const [pendingError, setPendingError] = useState('')
   const [pendingReady, setPendingReady] = useState(false)
   const [pickerIndex, setPickerIndex] = useState<number | null>(null)
+  const [addingReferences, setAddingReferences] = useState(false)
   const search = new URLSearchParams(window.location.search)
   const fromTask = search.get('fromTask') || ''
   const fromImage = search.get('fromImage') || ''
@@ -86,14 +88,23 @@ export default function CreatePage() {
   const assetPickerTrigger = useRef<HTMLElement | null>(null)
   const estimateSequence = useRef(0)
   const active = useRef(true)
+  const referenceBusy = useRef(false)
+  const referenceRevision = useRef(0)
   const locked = submitting || !local.ready || local.conflict || !pendingReady
+  const referenceContext = useRef({ draft, locked, modeId: mode?.id, modelId, catalog: catalog.data })
+  useLayoutEffect(() => { referenceContext.current = { draft, locked, modeId: mode?.id, modelId, catalog: catalog.data } }, [draft, locked, mode?.id, modelId, catalog.data])
+  useEffect(() => {
+    const changed = (event: StorageEvent) => { if (event.key === `s2v.react-draft-revision.${auth.user?.id}`) referenceRevision.current++ }
+    window.addEventListener('storage', changed)
+    return () => window.removeEventListener('storage', changed)
+  }, [auth.user?.id])
   const imageCount = draft.images.filter(Boolean).length
   const materialsReady = mode?.inputType === 'text' || (mode?.inputType === 'first_last'
     ? !!draft.images[0] && !!draft.images[1]
     : imageCount >= (settings?.minImages || 1) && imageCount <= (settings?.maxImages || 9))
   const promptMentions: PromptMention[] = mode?.inputType === 'text' ? [] : draft.images.flatMap((file, index) => file ? [{ id: `picture-${index + 1}`, label: `图片${index + 1} · ${file.name}`, text: `@图片${index + 1}` }] : [])
   const mentionError = pictureMentionError(draft.prompt, mode?.inputType === 'text' ? [] : draft.images.flatMap((file, index) => file ? [index + 1] : []))
-  const canEstimate = parametersReady && !!mode?.enabled && !!settings && !!duration && !!resolution && !!ratio && materialsReady && !mentionError
+  const canEstimate = !addingReferences && parametersReady && !!mode?.enabled && !!settings && !!duration && !!resolution && !!ratio && materialsReady && !mentionError
   const fingerprint = JSON.stringify([
     projectId, canvasContext, mode?.id, modelId, duration, resolution, ratio, generateAudio,
     draft.images.map(file => file instanceof File ? [file.name, file.size, file.lastModified] : file ? [file.type, file.id] : null),
@@ -137,7 +148,7 @@ export default function CreatePage() {
     return { ...(projectId ? { projectId } : {}), ...(canvasContext ? { canvasContext } : {}), modeId: mode!.id, modelId, durationSec: duration, resolution, aspectRatio: ratio, generateAudio, sourceMeta: sourceMeta() }
   }
   async function getEstimate() {
-    if (!canEstimate || locked) return
+    if (!canEstimate || locked || referenceBusy.current) return
     const sequence = ++estimateSequence.current
     setEstimating(true); setEstimateError('')
     try {
@@ -150,7 +161,7 @@ export default function CreatePage() {
     }
   }
   async function submit(recover = false) {
-    if (!auth.user || submitting || !pendingReady) return
+    if (!auth.user || submitting || !pendingReady || referenceBusy.current) return
     if (!recover && locked) {
       setSubmitError('草稿状态已变化，请读取最新草稿后重新确认。')
       setConfirm(false)
@@ -274,34 +285,88 @@ export default function CreatePage() {
     update({ modeId: next.id, modelId: '', prompt: invalidatePictureMentions(draft.prompt), images: [], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' })
     setEstimate(null)
   }
-  function availableReferenceSlot() {
+  async function addReferenceImages(files: File[]) {
+    if (!files.length) return
+    if (referenceBusy.current) {
+      toast.message(`正在读取参考图片容量，本次未加入 ${files.length} 张，请稍后重新选择。`)
+      return
+    }
     const nextMode = mode?.inputType === 'text'
       ? modes.find(item => item.enabled && item.inputType === 'multi_image') || modes.find(item => item.enabled && item.inputType === 'first_last')
       : mode
-    if (locked || !nextMode?.enabled) {
+    if (locked || !nextMode?.enabled || !['first_last', 'multi_image'].includes(nextMode.inputType)) {
       toast.error('当前图片创作能力暂不可用，请稍后再试。')
-      return null
-    }
-    const images = nextMode.id === mode?.id ? [...draft.images] : []
-    const limit = nextMode.inputType === 'first_last' ? 2 : nextMode.id === mode?.id ? settings?.maxImages || 9 : 9
-    const emptyIndex = images.findIndex(image => !image)
-    const index = nextMode.inputType === 'first_last' ? !images[0] ? 0 : !images[1] ? 1 : -1 : emptyIndex >= 0 ? emptyIndex : images.length
-    if (index < 0 || images.filter(Boolean).length >= limit) {
-      toast.message('参考图片已满，可先移除或更换已有图片。')
-      return null
-    }
-    return { nextMode, images, index }
-  }
-  function addReferenceImage(file: File | undefined) {
-    if (!file) return
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 12 * 1024 * 1024) {
-      toast.error('请选择 12 MB 以内的 JPG、PNG 或 WebP 图片。')
       return
     }
-    const slot = availableReferenceSlot()
-    if (!slot) return
-    slot.images[slot.index] = file
-    update(slot.nextMode.id === mode?.id ? { images: slot.images } : { modeId: slot.nextMode.id, modelId: '', images: slot.images, audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' })
+    const valid = files.filter(file => {
+      if (['image/jpeg', 'image/png', 'image/webp'].includes(file.type) && file.size > 0 && file.size <= 12 * 1024 * 1024) return true
+      toast.error(`${file.name}：请选择 12 MB 以内的 JPG、PNG 或 WebP 图片。`)
+      return false
+    })
+    if (!valid.length) return
+    const original = draft
+    const selectedModeId = mode?.id
+    const selectedModelId = modelId
+    const sessionId = getAuthSession().id
+    const revision = referenceRevision.current
+    const sameMode = nextMode.id === selectedModeId
+    const currentBatch = () => {
+      const current = referenceContext.current
+      return active.current && getAuthSession().id === sessionId && referenceRevision.current === revision && current.draft === original && !current.locked && current.modeId === selectedModeId && current.modelId === selectedModelId && current.catalog?.modes.some(item => item.id === nextMode.id && item.enabled)
+    }
+    referenceBusy.current = true
+    setAddingReferences(true)
+    try {
+      const targetModelId = sameMode ? selectedModelId : undefined
+      const capacity = sameMode && parametersReady && options.data ? options.data : await client.fetchQuery({
+        queryKey: ['creation-options', nextMode.id, targetModelId],
+        queryFn: () => api.get<Options>('/client/create/options', { modeId: nextMode.id, modelId: targetModelId }),
+        staleTime: 0,
+        retry: false,
+      })
+      if (!active.current || getAuthSession().id !== sessionId) return
+      if (!currentBatch()) {
+        toast.message(`创作状态已改变，本次选择的 ${files.length} 张图片未加入，请重新选择。`)
+        return
+      }
+      if (!Number.isInteger(capacity.maxImages) || capacity.maxImages <= 0) {
+        toast.error(`当前模式暂不支持参考图片，未加入 ${files.length} 张，请重新选择模式。`)
+        return
+      }
+      const limit = nextMode.inputType === 'first_last' ? Math.min(2, capacity.maxImages) : capacity.maxImages
+      const images = sameMode ? [...original.images] : []
+      const accepted = valid.slice(0, Math.max(0, limit - images.filter(Boolean).length))
+      for (const file of accepted) {
+        const vacant = images.findIndex(image => !image)
+        const index = vacant >= 0 ? vacant : images.length
+        if (nextMode.inputType === 'first_last' && index > 1) break
+        images[index] = file
+      }
+      if (accepted.length) {
+        update(sameMode ? { images } : { modeId: nextMode.id, modelId: '', images, audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' })
+        setEstimate(null)
+      }
+      if (files.length > 1 || accepted.length !== files.length) {
+        const overLimit = valid.length - accepted.length
+        toast.message(`已加入 ${accepted.length} 张，未加入 ${files.length - accepted.length} 张${overLimit ? `；当前模式最多 ${limit} 张参考图片` : ''}。`)
+      }
+    } catch (error) {
+      if (active.current && getAuthSession().id === sessionId) {
+        if (!currentBatch()) toast.message(`创作状态已改变，本次选择的 ${files.length} 张图片未加入，请重新选择。`)
+        else toast.error(`${errorMessage(error, '参考图片容量读取失败')}；未加入 ${files.length} 张，请重新选择。`)
+      }
+    } finally {
+      referenceBusy.current = false
+      if (active.current) setAddingReferences(false)
+    }
+  }
+  function addReferenceImage(file: File | undefined) {
+    if (file) void addReferenceImages([file])
+  }
+  function openReferenceImages() {
+    if (locked) return
+    if (referenceBusy.current) { toast.message('正在读取参考图片容量，请稍候。'); return }
+    quickImageInput.current?.click()
   }
   function applyTemplate(inputType: Exclude<InputType, 'unsupported'>, prompt: string) {
     if (locked || pending || pendingError) throw new Error('请先读取最新草稿或核对尚未完成的提交。')
@@ -326,9 +391,9 @@ export default function CreatePage() {
     {(local.error || local.conflict) && <Alert><AlertTitle>{local.conflict ? '草稿已在其他页面更新' : '草稿暂未保留'}</AlertTitle><AlertDescription><p>{local.conflict ? '读取最新草稿后继续编辑，避免覆盖另一个页面的修改。' : local.error}</p><Button size="sm" variant="outline" onClick={() => { void local.reload() }}>读取最新草稿</Button></AlertDescription></Alert>}
     {(pending || pendingError) && <Alert><AlertTitle>有一笔提交需要核对</AlertTitle><AlertDescription><p>{pendingError || '上次请求可能已经创建任务。使用原请求核对，不会重复扣费。'}</p><div className="flex flex-wrap gap-2">{pending && <Button size="sm" onClick={() => { void submit(true) }} disabled={submitting}>核对原请求</Button>}<Button size="sm" variant="outline" asChild><Link to="/app/tasks">查看任务</Link></Button></div></AlertDescription></Alert>}
 
-    <section className="creation-composer" aria-label="镜头编辑器" aria-busy={catalog.isPending || options.isFetching || !local.ready}>
-      <fieldset disabled={locked} className="creation-editor-fields">
-        <PromptEditor ref={promptRef} id="prompt" label="画面描述" value={draft.prompt} onChange={value => update({ prompt: value })} placeholder="描述画面、动作和镜头运动…" disabled={locked} maxLength={4000} mentions={promptMentions} onDropFile={addReferenceImage} onAddReference={() => quickImageInput.current?.click()} />
+    <section className="creation-composer" aria-label="镜头编辑器" aria-busy={catalog.isPending || options.isFetching || !local.ready || addingReferences}>
+      <fieldset disabled={locked} className="creation-editor-fields" onDragOverCapture={event => { if ((event.target as Element).closest?.('.prompt-textarea') && event.dataTransfer.types.includes('Files')) event.preventDefault() }} onDropCapture={event => { if (!(event.target as Element).closest?.('.prompt-textarea') || !event.dataTransfer.types.includes('Files')) return; event.preventDefault(); event.stopPropagation(); void addReferenceImages(Array.from(event.dataTransfer.files)) }}>
+        <PromptEditor ref={promptRef} id="prompt" label="画面描述" value={draft.prompt} onChange={value => update({ prompt: value })} placeholder="描述画面、动作和镜头运动…" disabled={locked} maxLength={4000} mentions={promptMentions} onDropFile={addReferenceImage} onAddReference={openReferenceImages} />
         {generateAudio && draft.audio && <div className="creation-attached-audio"><Music2 aria-hidden="true" /><span>{draft.audio.name}</span><Button type="button" size="icon" variant="ghost" aria-label="移除参考音频" onClick={() => update({ audio: null })}><X /></Button></div>}
         <div className="creation-composer-toolbar">
           <div className="creation-modes" role="tablist" aria-label="创作模式">{modes.map(item => {
@@ -336,10 +401,10 @@ export default function CreatePage() {
               return <button key={item.id} type="button" role="tab" title={item.name} aria-selected={mode?.id === item.id} disabled={!item.enabled || locked} onClick={() => changeMode(item)}><Icon aria-hidden="true" /><span>{item.inputType === 'first_last' ? '首尾帧' : item.inputType === 'multi_image' ? '多图参考' : '文生视频'}</span></button>
           })}</div>
           <div className="creation-tools">
-            <Button type="button" size="icon" variant="ghost" aria-label="添加本地参考图片" title="添加参考图片" disabled={locked} onClick={() => quickImageInput.current?.click()}><Plus /></Button>
-            <Button type="button" size="icon" variant="ghost" aria-label="插入图片引用" title="插入图片引用" disabled={locked} onClick={() => promptRef.current?.insertMention()}><AtSign /></Button>
+            <Button type="button" size="icon" variant="ghost" aria-label="添加本地参考图片" title="添加参考图片" disabled={locked || addingReferences} aria-busy={addingReferences} onClick={openReferenceImages}><Plus /></Button>
+            <Button type="button" size="icon" variant="ghost" aria-label="插入图片引用" title="插入图片引用" disabled={locked || addingReferences} onClick={() => promptRef.current?.insertMention()}><AtSign /></Button>
             {(mode?.inputType === 'first_last' || mode?.inputType === 'multi_image') && <CreationMaterials key={mode.inputType} inputType={mode.inputType} images={draft.images} maxImages={mode.inputType === 'first_last' ? 2 : settings?.maxImages || 1} disabled={locked} onChange={changeMaterial} onAssetPick={pickAsset} />}
-            <input ref={quickImageInput} type="file" accept="image/jpeg,image/png,image/webp" aria-label="添加本地参考图" className="sr-only" tabIndex={-1} disabled={locked} onChange={event => { addReferenceImage(event.target.files?.[0]); event.target.value = '' }} />
+            <input ref={quickImageInput} type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="添加本地参考图" className="sr-only" tabIndex={-1} disabled={locked || addingReferences} onChange={event => { const files = Array.from(event.currentTarget.files || []); event.currentTarget.value = ''; void addReferenceImages(files) }} />
           </div>
           <CreationPreferences catalog={catalog.data} models={models} modelId={modelId} settings={settings} duration={duration} resolution={resolution} ratio={ratio} generateAudio={generateAudio} audioName={draft.audio?.name} disabled={locked || !settings} parametersReady={parametersReady} parametersPending={options.isFetching} update={update} onAudioChange={chooseAudio} />
         </div>
