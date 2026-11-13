@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowLeft, ArrowRight, FolderOpen, ImageOff, ImagePlus, Loader2, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, FolderOpen, ImageOff, ImagePlus, Loader2, Plus, Trash2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useAssetBlob } from '@/features/library/asset-media'
@@ -138,20 +138,20 @@ export function CreationMaterials({ inputType, images, maxImages, disabled, onCh
         <DialogHeader><DialogTitle>图片预览</DialogTitle><DialogDescription className="sr-only">{slotLabel(activeIndex)}{activeImage ? '：' + activeImage.name : ''}</DialogDescription></DialogHeader>
         <div className="creation-material-preview-body scroll-surface">
           <div className="creation-material-preview-stage" role="group" aria-label="图片预览画面">
-            {activeImage ? <MaterialImage image={activeImage} /> : <Button type="button" variant="secondary" disabled={disabled} onClick={() => inputs.current.get(activeIndex)?.click()}><ImagePlus aria-hidden="true" />选择图片</Button>}
+            {activeImage ? <MaterialImage image={activeImage} /> : <span className="creation-material-image-status"><ImagePlus aria-hidden="true" /><span>{slotLabel(activeIndex)}</span></span>}
             {browsing.length > 1 && <div className="creation-material-preview-navigation"><Button type="button" size="icon" variant="outline" aria-label="上一张图片" disabled={position === 0} onClick={() => navigate(-1)}><ArrowLeft aria-hidden="true" /></Button><Button type="button" size="icon" variant="outline" aria-label="下一张图片" disabled={position === browsing.length - 1} onClick={() => navigate(1)}><ArrowRight aria-hidden="true" /></Button></div>}
           </div>
           <div className="creation-material-preview-thumbs scroll-surface" aria-label="图片列表">
-            {currentIndices.map(index => <button key={index} type="button" className="creation-material-thumb" aria-label={'查看' + slotLabel(index)} aria-pressed={index === activeIndex} onClick={() => setSelected(index)}><span><MaterialImage image={images[index] || null} decorative /></span><span>{firstLast ? index === 0 ? '首帧' : '尾帧' : index + 1}</span></button>)}
-            {canAdd && <Button type="button" size="icon" variant="outline" disabled={disabled} aria-label="添加图片" onClick={() => { if (!disabled) { setSelected(addIndex); inputs.current.get(addIndex)?.click() } }}><Plus aria-hidden="true" /></Button>}
+            {browsing.map(index => <button key={index} type="button" className="creation-material-thumb" aria-label={'查看' + slotLabel(index)} aria-pressed={index === activeIndex} onClick={() => setSelected(index)}><span><MaterialImage image={images[index] || null} decorative /></span><span>{firstLast ? index === 0 ? '首帧' : '尾帧' : index + 1}</span></button>)}
+            {canAdd && <Button type="button" size="icon" variant="outline" disabled={disabled} aria-label="新增参考图" title="新增参考图" onClick={() => { if (!disabled) setSelected(addIndex) }}><Plus aria-hidden="true" /></Button>}
           </div>
         </div>
         <div className="creation-material-preview-footer">
           <span className="creation-material-preview-name" title={activeImage?.name}>{activeImage?.name || slotLabel(activeIndex)}</span>
           {visibleError?.index === activeIndex && <p role="alert" className="creation-material-error">{visibleError.message}</p>}
           <div className="creation-material-preview-actions">
-            {activeImage && <Button type="button" variant="outline" disabled={disabled} onClick={() => inputs.current.get(activeIndex)?.click()}><ImagePlus className="creation-material-action-icon" aria-hidden="true" />更换图片</Button>}
             <Button type="button" variant="outline" disabled={disabled} onClick={chooseAsset}><FolderOpen className="creation-material-action-icon" aria-hidden="true" />从资产选择</Button>
+            <Button type="button" variant="outline" disabled={disabled} onClick={() => inputs.current.get(activeIndex)?.click()}><Upload className="creation-material-action-icon" aria-hidden="true" />从本地上传</Button>
             {activeImage && <Button type="button" size="icon" variant="ghost" disabled={disabled} aria-label={'移除' + slotLabel(activeIndex)} title="移除图片" onClick={remove}><Trash2 aria-hidden="true" /></Button>}
           </div>
         </div>

@@ -120,6 +120,13 @@ baseline and do not override this revision.
   options, and first/last frame replacement stays single-slot. Report omitted
   files instead of silently discarding them. Cancel before confirmation uploads
   nothing. A session/project change cannot apply late batch results elsewhere.
+- In the video reference preview, the thumbnail rail's plus action only selects
+  the next empty reference slot; it never launches a file picker or uploads.
+  Keep separate, adjacent `从资产选择` and `从本地上传` actions for the current
+  slot, both available for filling or replacing an image. The empty preview is
+  a noninteractive slot placeholder. Local selection keeps the existing single-slot
+  replacement contract and stays in the draft until generation is confirmed;
+  the composer's separate batch attachment input retains its multi-file contract.
 - Both portal account menus open 个人资料 within their own authenticated portal.
   Use the standard 640px single-column form: account ID, email and registration
   date are read-only; nickname is editable and synchronizes with the account menu.
