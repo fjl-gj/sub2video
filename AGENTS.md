@@ -26,7 +26,7 @@ to hide drift.
 - Tailwind CSS 4, Radix/shadcn primitives, class-variance-authority.
 - `clsx` + `tailwind-merge` through `src/lib/utils.ts`, Lucide React icons.
 - Real business APIs use the existing Go/Gin backend. Mock data belongs only in tests.
-- User navigation: 创作、任务、资产、钱包. Admin: 供应商、客户、任务.
+- User navigation: 创作、任务、资产、回收站、钱包. Admin: 供应商、客户、任务.
 - `frontend/` retains the old Vue source and existing collaborator changes.
 
 ## Layer Ownership
@@ -34,10 +34,11 @@ to hide drift.
 - `frontend-react/src/styles/theme.css`: design tokens only.
 - `frontend-react/src/components/ui`: reusable visual components and variants.
 - `frontend-react/src/components/layout`: shared application shell.
-- `entities` and `features`: domain behavior and business components.
-- `widgets` and `pages`: composition and layout only.
-- Pages may use layout utilities such as `grid`, `flex`, `gap`, and `max-w`.
-- Pages must not define colors, shadows, borders, radii, or button recipes.
+- `frontend-react/src/features`: domain behavior, business views, and feature-scoped CSS using theme tokens only.
+- `frontend-react/src/lib` and `frontend-react/src/hooks`: API clients, auth/session coordination, pure domain helpers, and shared hooks.
+- Legacy `frontend/` Vue code keeps its historical `entities / features / widgets / pages` split.
+- Feature views may use layout utilities such as `grid`, `flex`, `gap`, and `max-w` and semantic theme tokens (`var(--*)`).
+- Feature views must not hardcode raw colors, arbitrary spacing, or ad-hoc button recipes.
 - Do not override shared component visuals with arbitrary `class` values.
 - Add a public variant only when at least two business surfaces need it.
 

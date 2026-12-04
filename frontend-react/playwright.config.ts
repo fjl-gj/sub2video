@@ -35,7 +35,7 @@ export default defineConfig({
   workers: 3,
   retries: 0,
   reporter: 'list',
-  outputDir: '../.tmp_finish_107_20261110_b2/test-results',
+  outputDir: 'test-results',
   snapshotPathTemplate: '{testDir}/snapshots/{projectName}/{arg}{ext}',
   use: {
     baseURL: remoteBaseURL,
