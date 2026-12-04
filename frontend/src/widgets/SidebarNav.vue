@@ -15,7 +15,6 @@ const app = useAppStore()
 const iconMap = { Activity, Bot, CircleHelp, Clapperboard, Coins, FileClock, FolderOpen, LayoutDashboard, Library, ListChecks, Settings2, Ticket, Trash2, WalletCards, Workflow }
 
 const clientGroups = computed<NavGroup[]>(() => [
-  { label: '', items: [{ label: '首页概览', to: '/app/overview', icon: 'LayoutDashboard' }] },
   { label: '创作空间', items: [
     { label: '创作', to: '/app/create', icon: 'Clapperboard' },
     { label: '广场', to: '/app/garden', icon: 'Library' },

@@ -38,9 +38,7 @@ const app = useAppStore()
         :value="app.currentProjectId"
         @change="app.selectProject(($event.target as HTMLSelectElement).value)"
       >
-        <option v-for="project in app.activeProjects" :key="project.id" :value="project.id">
-          {{ project.name }}{{ project.id === app.currentProjectId ? '（当前作品）' : '' }}
-        </option>
+        <option v-for="project in app.activeProjects" :key="project.id" :value="project.id">{{ project.name }}</option>
       </select>
     </label>
   </div>

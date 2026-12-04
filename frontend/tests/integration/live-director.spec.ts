@@ -57,7 +57,7 @@ async function login(page: Page) {
   await page.getByLabel('密码', { exact: true }).fill(password)
   await page.getByRole('checkbox', { name: '同意服务条款与隐私政策' }).check()
   await page.getByRole('button', { name: '登录', exact: true }).click()
-  await expect(page).toHaveURL(/\/app\/overview(?:$|\?)/, { timeout: 30_000 })
+  await expect(page).toHaveURL(/\/app\/create(?:$|\?)/, { timeout: 30_000 })
   const account = await readClient<{ email: string }>(page, 'auth/me')
   expect(account.email === email, 'The authenticated owner must be the explicitly isolated account').toBe(true)
 }

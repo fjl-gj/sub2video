@@ -2,10 +2,8 @@
 .s2v-studio .s2v-studio-topbar { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-bottom: 8px; }
 .s2v-studio .s2v-studio-balance { color: rgb(var(--s2v-muted)); font-size: 12px; }
 .s2v-studio .s2v-studio-balance b { color: rgb(var(--s2v-ink)); font-weight: 500; }
-.s2v-studio .s2v-studio-hero { max-width: 720px; margin: 8px auto 22px; text-align: center; }
-.s2v-studio .s2v-studio-hero h1 { margin: 0; color: rgb(var(--s2v-ink)); font-size: 28px; font-weight: 500; letter-spacing: -.02em; line-height: 1.35; }
-.s2v-studio .s2v-studio-hero h1 em { font-style: normal; font-weight: 650; }
-.s2v-studio .s2v-studio-tabs { display: inline-flex; gap: 6px; margin-top: 14px; padding: 4px; border-radius: 999px; background: rgb(var(--s2v-body) / .06); }
+.s2v-studio .s2v-studio-hero { max-width: 720px; margin: 0 auto 18px; text-align: center; }
+.s2v-studio .s2v-studio-tabs { display: inline-flex; gap: 6px; padding: 4px; border-radius: 999px; background: rgb(var(--s2v-body) / .06); }
 .s2v-studio .s2v-studio-tabs button { height: 32px; padding: 0 14px; border-radius: 999px; color: rgb(var(--s2v-muted)); font-size: 13px; }
 .s2v-studio .s2v-studio-tabs button.on { background: rgb(var(--s2v-ink)); color: rgb(var(--s2v-canvas)); }
 .s2v-studio .s2v-studio-tabs button:disabled { opacity: .45; cursor: not-allowed; }
@@ -26,8 +24,35 @@
 .s2v-studio .s2v-studio-mode { padding: 8px 12px; border: 1px solid transparent; border-radius: 999px; font-size: 12.5px; color: rgb(var(--s2v-muted)); transition: color .15s, background .15s, border-color .15s; }
 .s2v-studio .s2v-studio-mode:hover { color: rgb(var(--s2v-ink)); background: rgb(var(--s2v-body) / .04); }
 .s2v-studio .s2v-studio-mode[aria-pressed="true"] { color: rgb(var(--s2v-ink)); background: rgb(var(--s2v-primary) / .18); border-color: rgb(var(--s2v-primary) / .45); }
-.s2v-studio .s2v-studio-project { display: flex; align-items: center; gap: 10px; min-width: 0; color: rgb(var(--s2v-muted)); font-size: 11px; }
-.s2v-studio .s2v-studio-project select { max-width: 210px; min-width: 0; padding: 8px 10px; border: 1px solid rgb(var(--s2v-line)); border-radius: 8px; background: rgb(var(--s2v-surface)); color: rgb(var(--s2v-body)); font-size: 12px; }
+.s2v-studio .s2v-studio-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  max-width: 100%;
+  padding: 0 4px 0 12px;
+  border: 1px solid rgb(var(--s2v-line));
+  border-radius: 999px;
+  background: rgb(var(--s2v-body) / .03);
+  color: rgb(var(--s2v-muted));
+  font-size: 12px;
+}
+.s2v-studio .s2v-studio-project select {
+  max-width: 180px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 22px 0 2px;
+  border: 0;
+  border-radius: 999px;
+  background-color: transparent;
+  background-image: linear-gradient(45deg, transparent 50%, rgb(var(--s2v-muted)) 50%), linear-gradient(135deg, rgb(var(--s2v-muted)) 50%, transparent 50%);
+  background-position: calc(100% - 12px) calc(50% - 1px), calc(100% - 7px) calc(50% - 1px);
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  color: rgb(var(--s2v-ink));
+  font-size: 12px;
+  appearance: none;
+}
 .s2v-studio .s2v-studio-section { padding: 14px 4px 0; }
 .s2v-studio .s2v-studio-prompt-block { padding-top: 8px; }
 .s2v-studio .s2v-studio-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 11px; color: rgb(var(--s2v-ink)); font-size: 13px; font-weight: 500; }

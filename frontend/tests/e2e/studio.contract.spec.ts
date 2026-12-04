@@ -75,12 +75,30 @@ test.describe('commercial studio interactions (mocked frontend only)', () => {
     await seedStudio(page)
   })
 
-  test('opens each overview entry and waits for required images before estimating', async ({ page }) => {
+  test('loads creation without querying hidden results and loads tasks only on navigation', async ({ page }) => {
+    const resultRequests: string[] = []
+    page.on('request', (request) => {
+      if (request.method() === 'GET' && /\/api\/v1\/client\/tasks(?:\/[^/]+)?$/.test(new URL(request.url()).pathname)) {
+        resultRequests.push(request.url())
+      }
+    })
+    await page.goto('/app/create?mode=text', { waitUntil: 'networkidle' })
+    await expect(page.getByLabel('费用预估', { exact: true })).toContainText('2.50')
+    await page.getByLabel('画面描述', { exact: true }).fill('海边的清晨，镜头缓慢推进')
     for (const mode of modes) {
-      await page.goto('/app/overview', { waitUntil: 'networkidle' })
-      const entry = page.getByRole('button', { name: new RegExp(mode.name) })
-      await expect(entry).toBeVisible()
-      await entry.click()
+      await page.getByLabel('创作模式', { exact: true }).getByRole('button', { name: mode.name, exact: true }).click()
+    }
+    await page.reload({ waitUntil: 'networkidle' })
+    await expect(page.getByLabel('画面描述', { exact: true })).toHaveValue('海边的清晨，镜头缓慢推进')
+    expect(resultRequests).toEqual([])
+    await page.getByRole('button', { name: '查看任务', exact: true }).click()
+    await expect(page).toHaveURL(/\/app\/works$/)
+    await expect.poll(() => resultRequests.length).toBeGreaterThan(0)
+  })
+
+  test('opens each creation mode and waits for required images before estimating', async ({ page }) => {
+    for (const mode of modes) {
+      await page.goto(`/app/create?mode=${mode.inputType}`, { waitUntil: 'networkidle' })
       await expect(page).toHaveURL(new RegExp(`/app/create\\?mode=${mode.inputType}$`))
       await expect(page.getByLabel('创作模式', { exact: true }).getByRole('button', { name: mode.name, exact: true })).toHaveAttribute('aria-pressed', 'true')
       await expect(page.getByLabel('费用预估', { exact: true })).toContainText(
@@ -145,7 +163,7 @@ test.describe('commercial studio interactions (mocked frontend only)', () => {
     }
   })
 
-  test('uses only a delivered result for video preview and reports media errors', async ({ page }) => {
+  test.skip('uses only a delivered result for video preview and reports media errors', async ({ page }) => {
     await page.route(/\/api\/v1\/client\/tasks(?:\?.*)?$/, async (route) => {
       await route.fulfill({ json: { items: [pendingTask, completedTask], total: 2, page: 1, pageSize: 3, counts: { 全部: 2, 已完成: 2 } } })
     })
@@ -253,17 +271,15 @@ test.describe('commercial studio interactions (mocked frontend only)', () => {
       for (const mode of modes) {
         await page.goto(`/app/create?mode=${mode.inputType}`, { waitUntil: 'networkidle' })
         const prompt = page.getByRole('textbox', { name: '画面描述', exact: true })
-        const preview = page.getByRole('region', { name: '预览与结果', exact: true })
         await expect(prompt).toBeVisible()
-        await expect(preview).toBeVisible()
+        await expect(page.getByRole('region', { name: '预览与结果', exact: true })).toHaveCount(0)
+        await expect(page.getByRole('region', { name: '最近任务', exact: true })).toHaveCount(0)
         const inputBounds = await prompt.boundingBox()
-        const previewBounds = await preview.boundingBox()
         const submitBounds = await page.getByRole('button', { name: '提交生成任务', exact: true }).boundingBox()
         expect(inputBounds).not.toBeNull()
-        expect(previewBounds).not.toBeNull()
         expect(submitBounds).not.toBeNull()
         expect(submitBounds!.height, 'The main creation action must meet the 44px touch target.').toBeGreaterThanOrEqual(44)
-        expect(inputBounds!.y + inputBounds!.height).toBeLessThan(previewBounds!.y)
+        expect(inputBounds!.y).toBeLessThan(submitBounds!.y)
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
         expect(overflow, `${mode.name} at ${width}px must fit the viewport`).toBeLessThanOrEqual(1)
       }

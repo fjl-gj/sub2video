@@ -2,8 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { seedSurfaceData } from './fixtures/surface-data'
 
 const cases = [
-  { name: 'client-overview', path: '/app/overview', heading: '首页概览', auth: true },
-  { name: 'client-create', path: '/app/create', heading: '和 Sub2Video 聊聊这一镜', auth: true },
+  { name: 'client-create', path: '/app/create', heading: '', auth: true },
   { name: 'client-garden', path: '/app/garden', heading: '广场', auth: true },
   { name: 'client-works', path: '/app/works', heading: '任务', auth: true },
   { name: 'client-assets', path: '/app/assets', heading: '资产', auth: true },
@@ -21,8 +20,7 @@ const cases = [
 ]
 
 const populatedContent: Record<string, string> = {
-  'client-overview': '海岸清晨 · 镜头 03',
-  'client-create': '灵感参考',
+  'client-create': '画面描述',
   'client-works': '海岸清晨 · 镜头 03',
   'client-assets': '海岸清晨',
   'client-trash': '初版镜头草稿',
@@ -108,7 +106,8 @@ for (const item of cases) {
     if (item.auth) await seedClientAuth(page, item.role)
     await seedCreationAndSupply(page)
     await page.goto(item.path, { waitUntil: 'networkidle' })
-    await expect(page.getByRole('heading', { name: item.heading, exact: true })).toBeVisible({ timeout: 15_000 })
+    if (item.heading) await expect(page.getByRole('heading', { name: item.heading, exact: true })).toBeVisible({ timeout: 15_000 })
+    else await expect(page.getByRole('tab', { name: '创作', exact: true })).toBeVisible()
     if (item.name === 'client-create') await expect(page.getByRole('combobox', { name: '音频设置', exact: true })).toBeVisible()
     if (item.name === 'admin-carriers-models') await expect(page.getByText('H3', { exact: true })).toBeVisible()
     const content = page.locator('main.s2v-content')

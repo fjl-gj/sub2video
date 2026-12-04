@@ -203,7 +203,7 @@ test.describe('client creation contracts (mocked frontend only)', () => {
     })
 
     await page.goto('/admin/overview', { waitUntil: 'networkidle' })
-    await expect(page).toHaveURL(/\/app\/overview$/)
+    await expect(page).toHaveURL(/\/app\/create$/)
   })
 
   test('renders only enabled catalog modes in the client-defined order', async ({ page }) => {

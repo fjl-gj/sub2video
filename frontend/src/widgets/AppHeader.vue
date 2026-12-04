@@ -42,7 +42,7 @@ async function doLogout() {
   <header class="s2v-header">
     <div class="flex min-w-0 items-center gap-3">
       <S2VIconButton class="md:hidden" label="打开菜单" @click="onMenu?.()"><Menu class="h-4 w-4" /></S2VIconButton>
-      <RouterLink :to="isClient ? '/app/overview' : '/admin/overview'" class="flex min-w-0 items-center">
+      <RouterLink :to="isClient ? '/app/create' : '/admin/overview'" class="flex min-w-0 items-center">
         <S2VLogo size="md" />
       </RouterLink>
       <div class="s2v-header-context"><span>{{ isClient ? '创作空间' : '运营管理' }}</span><span>/</span><strong>{{ route.meta.title || 'Sub2Video' }}</strong></div>

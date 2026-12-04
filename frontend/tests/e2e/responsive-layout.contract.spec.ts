@@ -209,18 +209,11 @@ test.describe('Responsive geometry with mocked display data', () => {
         // Keep the first viewport comparable after the mobile reachability
         // checks have scrolled the mocked workspace to its submit controls.
         await page.locator('main.s2v-content').evaluate((element) => element.scrollTo(0, 0))
-        await expect(page.getByRole('heading', { name: /和 Sub2Video 聊聊/ })).toBeInViewport()
+        await expect(page.getByRole('textbox', { name: '画面描述', exact: true })).toBeInViewport()
         await expect(page).toHaveScreenshot(`responsive-create-${width}.png`, {
           fullPage: false, animations: 'disabled', caret: 'hide', scale: 'css', maxDiffPixelRatio: 0.02,
         })
       }
-
-      await test.step('Overview cards fit the available space', async () => {
-        await page.goto('/app/overview', { waitUntil: 'networkidle' })
-        await expect(page.getByRole('heading', { name: '首页概览', exact: true })).toBeVisible()
-        await expectWorkspaceAxes(page, page.locator('.s2v-studio-overview'))
-        await expectReadableCards(page.locator('.s2v-studio-overview .s2v-studio-modes'), page.locator('.s2v-studio-overview .s2v-studio-mode'))
-      })
 
       await test.step('Tutorial cards retain readable widths', async () => {
         await page.goto('/app/garden', { waitUntil: 'networkidle' })

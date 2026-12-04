@@ -159,7 +159,7 @@ test.describe('five-page creator journey (mocked frontend only)', () => {
     await page.evaluate(() => localStorage.clear())
     await page.goto(`/auth/login?redirect=${encodeURIComponent('https://external.example.test/account')}`, { waitUntil: 'networkidle' })
     await login(page)
-    await expect(page).toHaveURL(/\/app\/overview$/)
+    await expect(page).toHaveURL(/\/app\/create$/)
   })
 
   test('requires a new login after an expired token before exposing private content', async ({ page }) => {

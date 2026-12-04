@@ -96,8 +96,13 @@ test.describe('creation availability and recovery (mocked frontend only)', () =>
     test(`explains ${scenario.label} without blaming the network or switching models`, async ({ page }) => {
       const state = await mockCreation(page, scenario.failure)
       await page.goto('/app/create')
-      await expect(page.getByRole('alert')).toContainText(scenario.message)
-      await expect(page.getByRole('alert')).not.toContainText('检查网络')
+      if (scenario.failure === 'supply') {
+        await expect(page.getByText(scenario.message, { exact: true })).toHaveCount(0)
+        await expect(page.getByRole('alert')).toHaveCount(0)
+      } else {
+        await expect(page.getByRole('alert')).toContainText(scenario.message)
+        await expect(page.getByRole('alert')).not.toContainText('检查网络')
+      }
       await expectPreservedChoice(page)
       await expect(page.getByRole('button', { name: '提交生成任务', exact: true })).toBeDisabled()
       await expect(page.getByLabel('费用预估', { exact: true })).not.toContainText('¥')

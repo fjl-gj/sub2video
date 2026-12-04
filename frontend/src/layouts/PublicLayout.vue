@@ -16,7 +16,7 @@ const isProductHome = computed(() => route.path === '/')
         <RouterLink to="/guides/coast-letter">镜头教程</RouterLink>
         <RouterLink to="/app/tickets">帮助</RouterLink>
       </nav>
-      <RouterLink :class="isProductHome ? 's2v-public-home-login' : 's2v-guide-link-button'" :to="auth.isAuthenticated ? '/app/overview' : '/auth/login'">{{ auth.isAuthenticated ? '我的工作台' : isProductHome ? '登录' : '登录 / 开始创作' }}</RouterLink>
+      <RouterLink :class="isProductHome ? 's2v-public-home-login' : 's2v-guide-link-button'" :to="auth.isAuthenticated ? '/app/create' : '/auth/login'">{{ auth.isAuthenticated ? '我的工作台' : isProductHome ? '登录' : '登录 / 开始创作' }}</RouterLink>
     </header>
     <main class="s2v-public-main"><RouterView /></main>
     <footer v-if="!isProductHome" class="s2v-public-footer">

@@ -59,7 +59,7 @@ async function loginWithoutCredentialArtifacts(page: Page) {
     }
     await page.getByRole('checkbox', { name: '同意服务条款与隐私政策' }).check()
     await page.getByRole('button', { name: '登录', exact: true }).click()
-    await expect(page).toHaveURL(/\/app\/overview/, { timeout: 30_000 })
+    await expect(page).toHaveURL(/\/app\/create/, { timeout: 30_000 })
   } finally {
     // Also remove values if login fails while the form remains mounted.
     await page.evaluate(() => {

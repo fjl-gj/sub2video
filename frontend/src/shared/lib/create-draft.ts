@@ -10,8 +10,8 @@ export interface CreateFrameSlot {
   picking: boolean
   previewUrl?: string
   fileName?: string
-  /** Local file retained until uploaded; never persisted to draft storage. */
   file?: File
+  localFileId?: string
   uploadId?: string
 }
 
@@ -27,6 +27,7 @@ export interface CreateDraft {
   audioMode?: 'none' | 'generate' | 'reference'
   referenceAudioId?: string
   referenceAudioName?: string
+  referenceAudioLocalId?: string
   firstFrame: CreateFrameSlot
   lastFrame: CreateFrameSlot
   extraFrames: CreateFrameSlot[]
@@ -35,7 +36,7 @@ export interface CreateDraft {
 
 // The unowned legacy key is deliberately not imported: its author cannot be
 // established when several people have used the same browser.
-const storageKey = (userId: string, scope = '') => scope
+export const createDraftStorageKey = (userId: string, scope = '') => scope
   ? `sub2video.director-draft.${encodeURIComponent(userId)}.${encodeURIComponent(scope)}`
   : `sub2video.create-draft.${encodeURIComponent(userId)}`
 
@@ -69,6 +70,7 @@ function sanitizeSlot(slot: CreateFrameSlot): CreateFrameSlot {
     previewUrl,
     fileName: typeof slot.fileName === 'string' ? slot.fileName : undefined,
     uploadId: typeof slot.uploadId === 'string' ? slot.uploadId : undefined,
+    localFileId: !slot.assetId && !slot.uploadId && typeof slot.localFileId === 'string' ? slot.localFileId : undefined,
   }
 }
 
@@ -93,6 +95,7 @@ function parseSlot(value: unknown): CreateFrameSlot {
       : undefined,
     fileName: typeof slot.fileName === 'string' ? slot.fileName : undefined,
     uploadId: typeof slot.uploadId === 'string' ? slot.uploadId : undefined,
+    localFileId: !slot.assetId && !slot.uploadId && typeof slot.localFileId === 'string' ? slot.localFileId : undefined,
   }
 }
 
@@ -135,6 +138,7 @@ function migrateDraft(parsed: LegacyCreateDraft): CreateDraft | null {
     audioMode: parsed.audioMode === 'generate' || parsed.audioMode === 'reference' ? parsed.audioMode : 'none',
     referenceAudioId: typeof parsed.referenceAudioId === 'string' ? parsed.referenceAudioId : undefined,
     referenceAudioName: typeof parsed.referenceAudioName === 'string' ? parsed.referenceAudioName : undefined,
+    referenceAudioLocalId: typeof parsed.referenceAudioLocalId === 'string' ? parsed.referenceAudioLocalId : undefined,
     firstFrame: parseSlot(parsed.firstFrame),
     lastFrame: parseSlot(parsed.lastFrame),
     extraFrames: parseSlots(parsed.extraFrames, MAX_REF_IMAGES),
@@ -147,7 +151,7 @@ function migrateDraft(parsed: LegacyCreateDraft): CreateDraft | null {
 export function loadCreateDraft(userId: string, scope = ''): CreateDraft | null {
   if (!userId || typeof window === 'undefined') return null
   try {
-    const raw = window.localStorage.getItem(storageKey(userId, scope))
+    const raw = window.localStorage.getItem(createDraftStorageKey(userId, scope))
     if (!raw) return null
     const parsed = JSON.parse(raw) as LegacyCreateDraft
     if (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3 && parsed.version !== 4) return null
@@ -161,8 +165,11 @@ export function loadCreateDraft(userId: string, scope = ''): CreateDraft | null 
   }
 }
 
-export function saveCreateDraft(userId: string, draft: Omit<CreateDraft, 'version'>, scope = '') {
-  if (!userId || typeof window === 'undefined') return
+export class CreateDraftConflictError extends Error {
+  constructor() { super('草稿已在其他标签页更新。当前输入仍保留，请读取最新草稿后再继续。') }
+}
+
+export function serializeCreateDraft(draft: Omit<CreateDraft, 'version'>) {
   const payload: CreateDraft = {
     version: 4,
     workflowInputType: draft.workflowInputType,
@@ -175,15 +182,21 @@ export function saveCreateDraft(userId: string, draft: Omit<CreateDraft, 'versio
     audioMode: draft.audioMode,
     referenceAudioId: draft.referenceAudioId,
     referenceAudioName: draft.referenceAudioName,
+    referenceAudioLocalId: draft.referenceAudioLocalId,
     firstFrame: sanitizeSlot(draft.firstFrame),
     lastFrame: sanitizeSlot(draft.lastFrame),
     extraFrames: draft.extraFrames.map(sanitizeSlot),
     multiFrames: draft.multiFrames.map(sanitizeSlot),
   }
-  window.localStorage.setItem(storageKey(userId, scope), JSON.stringify(payload))
+  return JSON.stringify(payload)
+}
+
+export function saveCreateDraft(userId: string, draft: Omit<CreateDraft, 'version'>, scope = '') {
+  if (!userId || typeof window === 'undefined') return
+  window.localStorage.setItem(createDraftStorageKey(userId, scope), serializeCreateDraft(draft))
 }
 
 export function clearCreateDraft(userId: string, scope = '') {
   if (!userId || typeof window === 'undefined') return
-  window.localStorage.removeItem(storageKey(userId, scope))
+  window.localStorage.removeItem(createDraftStorageKey(userId, scope))
 }

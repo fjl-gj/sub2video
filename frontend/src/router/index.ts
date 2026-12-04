@@ -25,8 +25,8 @@ const router = createRouter({
       { path: 'maintenance', component: () => import('@/pages/auth/MaintenancePage.vue') },
       { path: '404', component: () => import('@/pages/auth/NotFoundPage.vue') },
     ] },
-    { path: '/app', component: () => import('@/layouts/ClientLayout.vue'), redirect: '/app/overview', meta: { requiresAuth: true }, children: [
-      { path: 'overview', component: () => import('@/pages/client/OverviewPage.vue'), meta: { surface: 'client', title: '首页概览' } },
+    { path: '/app', component: () => import('@/layouts/ClientLayout.vue'), redirect: '/app/create', meta: { requiresAuth: true }, children: [
+      { path: 'overview', redirect: '/app/create' },
       { path: 'create', component: () => import('@/pages/client/CreatePage.vue'), meta: { surface: 'client', title: '创作' } },
       { path: 'garden', component: () => import('@/pages/client/GardenPage.vue'), meta: { surface: 'client', title: '广场' } },
       { path: 'works', component: () => import('@/pages/client/WorksPage.vue'), meta: { surface: 'client', title: '任务' } },
@@ -71,7 +71,7 @@ router.beforeEach(async (to) => {
     return { path: '/auth/login', query: { redirect: authReturnPath(to.fullPath), reason } }
   }
   if (needsAdmin && auth.user?.role !== 'admin') {
-    return '/app/overview'
+    return '/app/create'
   }
   if (isGuest && authenticated) {
     return authReturnPath(to.query.redirect)

@@ -34,7 +34,7 @@ function resend() {
     </S2VCard>
     <div class="flex items-center justify-center gap-4 text-xs">
       <button class="flex items-center gap-1 font-semibold text-s2v-muted" type="button" @click="router.push('/auth/login')"><ArrowLeft class="h-3.5 w-3.5" />返回登录</button>
-      <button class="flex items-center gap-1 font-semibold text-s2v-primary" type="button" @click="router.push('/app/overview')"><CheckCircle2 class="h-3.5 w-3.5" />原型直接进入</button>
+      <button class="flex items-center gap-1 font-semibold text-s2v-primary" type="button" @click="router.push('/app/create')"><CheckCircle2 class="h-3.5 w-3.5" />原型直接进入</button>
     </div>
   </div>
 </template>

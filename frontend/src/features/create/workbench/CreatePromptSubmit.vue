@@ -14,12 +14,15 @@ const props = defineProps<{
   preparationHint?: string
   submitHint?: string
   submissionError?: string
+  draftNotice?: string
+  draftError?: boolean
+  draftConflict?: boolean
   pending?: PendingCreation | null
   canEstimate?: boolean
 }>()
 
 const prompt = defineModel<string>('prompt', { required: true })
-defineEmits<{ submit: []; retryEstimate: []; recover: [] }>()
+defineEmits<{ submit: []; retryEstimate: []; recover: []; retryDraft: []; reloadDraft: [] }>()
 
 const estimateDisabled = computed(() =>
   !!props.unavailable
@@ -70,6 +73,11 @@ const estimateDisabled = computed(() =>
   </div>
   <slot />
   <footer class="s2v-studio-submit">
+    <div v-if="draftNotice" :class="draftError || draftConflict ? 's2v-studio-estimate-error' : 's2v-studio-submit-note'" role="status" aria-label="草稿素材保留状态">
+      <p>{{ draftNotice }}</p>
+      <button v-if="draftConflict" type="button" @click="$emit('reloadDraft')"><RefreshCw class="h-3.5 w-3.5" />读取最新草稿</button>
+      <button v-else-if="draftError" type="button" @click="$emit('retryDraft')"><RefreshCw class="h-3.5 w-3.5" />重试保留素材</button>
+    </div>
     <p v-if="unavailable" class="s2v-studio-inline-error" role="status">当前没有可用生成能力，暂不可提交</p>
     <div v-else-if="estimateError && !estimateLoading" class="s2v-studio-estimate-error" role="status">
       <p>{{ estimateError }}</p>
