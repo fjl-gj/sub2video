@@ -19,15 +19,61 @@ import (
 
 	"github.com/sbu2video/backend/internal/config"
 	"github.com/sbu2video/backend/internal/provider/autodl"
+	"github.com/sbu2video/backend/internal/provider/video"
 	"github.com/sbu2video/backend/internal/routing"
 	"github.com/sbu2video/backend/internal/storage/blob"
 	"github.com/sbu2video/backend/internal/store"
 )
 
 type Runner struct {
-	Store  *store.Store
-	Cfg    config.Config
-	Client *autodl.Client
+	Store    *store.Store
+	Cfg      config.Config
+	Adapters *video.Registry
+}
+
+var defaultVideoAdapters = video.NewRegistry(autodl.NewH3Adapter())
+
+func (r *Runner) adapterRegistry() *video.Registry {
+	if r.Adapters != nil {
+		return r.Adapters
+	}
+	return defaultVideoAdapters
+}
+
+func (r *Runner) resolveAdapter(code string, fallbackDefault bool) (video.Adapter, error) {
+	if code == "" && fallbackDefault {
+		code = autodl.H3AdapterCode
+	}
+	adapter, ok := r.adapterRegistry().Get(code)
+	if !ok {
+		return nil, fmt.Errorf("不支持的锁定供给适配器: %s", code)
+	}
+	return adapter, nil
+}
+
+func (r *Runner) resolveSupplierCredentials(ctx context.Context, supplierCode string) (video.Credentials, error) {
+	token, err := r.Store.ResolveSupplierToken(ctx, r.Cfg.SecretKey, supplierCode, r.Cfg.AutoDLToken)
+	if err != nil || token == "" {
+		return video.Credentials{}, fmt.Errorf("锁定供应商凭据尚未配置")
+	}
+	baseURL := r.Cfg.AutoDLBaseURL
+	authHeader := "Authorization"
+	if supplier, supplierErr := r.Store.GetSupplierByCode(ctx, supplierCode); supplierErr == nil {
+		if supplier.BaseURL != "" {
+			baseURL = supplier.BaseURL
+		}
+		if supplier.AuthHeader != "" {
+			authHeader = supplier.AuthHeader
+		}
+	}
+	if baseURL == "" {
+		baseURL = r.Cfg.AutoDLBaseURL
+	}
+	return video.Credentials{
+		BaseURL:    baseURL,
+		Token:      token,
+		AuthHeader: authHeader,
+	}, nil
 }
 
 // submitUncertainError means the request may have crossed the provider
@@ -175,30 +221,20 @@ func (r *Runner) dispatchLockedOffering(ctx context.Context, t *store.ProviderTa
 	if t.SupplierRouteID == "" || (t.ExecutionType == "workflow" && t.UpstreamWorkflowID == "") || (t.ExecutionType == "api" && t.APIModelCode == "") {
 		return fmt.Errorf("任务缺少锁定供给")
 	}
-	if t.AdapterCode != "autodl_h3_v1" {
-		return fmt.Errorf("不支持的锁定供给适配器: %s", t.AdapterCode)
+	adapter, err := r.resolveAdapter(t.AdapterCode, false)
+	if err != nil {
+		return err
 	}
-	if t.ExecutionType == "api" {
-		return fmt.Errorf("API 执行适配器未验证，当前不可执行")
+	if !adapter.SupportsExecutionType(t.ExecutionType) {
+		if t.ExecutionType == "api" {
+			return fmt.Errorf("API 执行适配器未验证，当前不可执行")
+		}
+		return fmt.Errorf("适配器 %s 不支持执行方式: %s", adapter.Code(), t.ExecutionType)
 	}
-	token, err := r.Store.ResolveSupplierToken(ctx, r.Cfg.SecretKey, t.SupplierCode, r.Cfg.AutoDLToken)
-	if err != nil || token == "" {
+	creds, err := r.resolveSupplierCredentials(ctx, t.SupplierCode)
+	if err != nil {
 		return r.Store.MarkTaskWaitingForConfigurationWithToken(ctx, t.ID, "锁定供应商凭据尚未配置", claimToken)
 	}
-	baseURL := r.Cfg.AutoDLBaseURL
-	authHeader := "Authorization"
-	if supplier, supplierErr := r.Store.GetSupplierByCode(ctx, t.SupplierCode); supplierErr == nil {
-		if supplier.BaseURL != "" {
-			baseURL = supplier.BaseURL
-		}
-		if supplier.AuthHeader != "" {
-			authHeader = supplier.AuthHeader
-		}
-	}
-	if baseURL == "" {
-		baseURL = r.Cfg.AutoDLBaseURL
-	}
-	client := autodl.New(baseURL, token, authHeader)
 	body, err := buildProviderRequestBody(t)
 	if err != nil {
 		return err
@@ -231,15 +267,14 @@ func (r *Runner) dispatchLockedOffering(ctx context.Context, t *store.ProviderTa
 	if err := r.Store.MarkTaskSubmitStarted(ctx, t.ID, claimToken); err != nil {
 		return err
 	}
-	var res *autodl.SubmitResult
+	target := providerWorkflowCode(t)
 	if t.ExecutionType == "api" {
-		res, err = client.SubmitAPI(ctx, t.APIModelCode, t.APIVersion, body)
-	} else {
-		res, err = client.Submit(ctx, providerWorkflowCode(t), body)
+		target = t.APIModelCode
 	}
+	res, err := adapter.Submit(ctx, creds, t.ExecutionType, target, t.APIVersion, body)
 	if err != nil {
-		if autodl.IsSubmitUncertain(err) {
-			var providerErr *autodl.SubmitError
+		if video.IsSubmitUncertain(err) {
+			var providerErr *video.SubmitError
 			if errors.As(err, &providerErr) {
 				return submitUncertainError{err: err, providerRequestID: providerErr.ProviderRequestID}
 			}
@@ -665,28 +700,16 @@ func (r *Runner) poll(ctx context.Context, t *store.ProviderTask) error {
 	if t.UpstreamStatus == "WAITING_STORAGE" && t.ResultURL != "" {
 		return r.persistResult(ctx, t, t.ResultURL, 0)
 	}
-	token, err := r.Store.ResolveSupplierToken(ctx, r.Cfg.SecretKey, t.SupplierCode, r.Cfg.AutoDLToken)
-	if err != nil || token == "" {
+	adapter, err := r.resolveAdapter(t.AdapterCode, true)
+	if err != nil {
+		return err
+	}
+	creds, err := r.resolveSupplierCredentials(ctx, t.SupplierCode)
+	if err != nil {
 		return r.Store.MarkTaskWaitingForConfigurationWithToken(ctx, t.ID, "锁定供应商凭据尚未配置", t.ClaimToken)
 	}
-	baseURL := r.Cfg.AutoDLBaseURL
-	authHeader := "Authorization"
-	if supplier, err := r.Store.GetSupplierByCode(ctx, t.SupplierCode); err == nil {
-		if supplier.BaseURL != "" {
-			baseURL = supplier.BaseURL
-		}
-		if supplier.AuthHeader != "" {
-			authHeader = supplier.AuthHeader
-		}
-	}
-	client := autodl.New(baseURL, token, authHeader)
 	started := time.Now()
-	var res *autodl.QueryResult
-	if t.ExecutionType == "api" {
-		res, err = client.QueryAPI(ctx, t.UpstreamTaskID)
-	} else {
-		res, err = client.Query(ctx, t.UpstreamTaskID)
-	}
+	res, err := adapter.Query(ctx, creds, t.ExecutionType, t.UpstreamTaskID)
 	if err != nil {
 		return err
 	}
