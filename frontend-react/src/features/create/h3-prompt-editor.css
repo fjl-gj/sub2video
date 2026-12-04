@@ -1,0 +1,25 @@
+.h3-prompt-dialog { display: flex; flex-direction: column; width: calc(100% - 2rem); max-width: 64rem; max-height: calc(100dvh - 2rem); min-width: 0; overflow: hidden; }
+.h3-prompt-tabs { flex: 1 1 auto; min-height: 0; min-width: 0; gap: 1rem; }
+.h3-prompt-tab-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; height: auto; flex: 0 0 auto; }
+.h3-prompt-tab-list > [role='tab'] { min-width: 0; min-height: 2.5rem; }
+.h3-prompt-body { display: flex; flex-direction: column; gap: 1rem; min-width: 0; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
+.h3-prompt-panel { display: flex; flex-direction: column; gap: 1rem; min-width: 0; }
+.h3-prompt-fields { display: grid; gap: 1.5rem; min-width: 0; }
+.h3-prompt-field { display: flex; flex-direction: column; gap: .5rem; min-width: 0; }
+.h3-prompt-field-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1rem; min-width: 0; }
+.h3-prompt-field [data-slot='textarea'] { min-width: 0; min-height: 7rem; resize: vertical; }
+.h3-prompt-field #h3-detailed_description { min-height: 14rem; }
+.h3-prompt-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.h3-prompt-reference-section { display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
+.h3-prompt-reference-list { display: flex; flex-direction: column; gap: .5rem; min-width: 0; }
+.h3-prompt-reference-list > li { display: flex; flex-wrap: wrap; gap: .25rem .75rem; min-width: 0; }
+.h3-prompt-reference-list span { min-width: 0; overflow-wrap: anywhere; }
+.h3-prompt-mapping-row { display: grid; grid-template-columns: 8rem minmax(0, 1fr); align-items: center; gap: .75rem; min-width: 0; }
+.h3-prompt-count { flex: 0 0 auto; }
+@media (max-width: 47.99rem) {
+  .h3-prompt-tab-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .h3-prompt-tab-list > [role='tab'] { min-height: 2.75rem; }
+  .h3-prompt-mapping-row { grid-template-columns: 1fr; gap: .5rem; }
+  .h3-prompt-dialog [data-slot='dialog-footer'] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .h3-prompt-actions > [data-slot='button'] { flex: 1 1 auto; }
+}

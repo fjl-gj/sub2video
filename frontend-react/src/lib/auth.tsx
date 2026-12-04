@@ -37,6 +37,7 @@ type AuthContextValue = {
     password: string,
     displayName: string,
     verifyCode?: string,
+    inviteCode?: string,
   ) => Promise<void>
   logout: () => Promise<void>
   retry: () => void
@@ -83,11 +84,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     password: string,
     displayName: string,
     verifyCode = '',
+    inviteCode = '',
   ) {
     const expected = beginAuthentication()
     const result = await api.post<{ token: Tokens; user: AuthUser }>(
       '/auth/register',
-      { email, password, displayName, verifyCode },
+      { email, password, displayName, verifyCode, ...(inviteCode.trim() ? { inviteCode: inviteCode.trim() } : {}) },
     )
     if (!updateAuthTokens(expected, result.token, 'authenticated'))
       throw new Error('登录会话已变化，请重试。')

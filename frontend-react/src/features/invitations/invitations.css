@@ -1,0 +1,24 @@
+.invitations-dialog { display: flex; flex-direction: column; width: calc(100% - 2rem); max-width: 56rem; max-height: calc(100dvh - 2rem); min-width: 0; overflow: hidden; }
+.invitations-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; }
+.invitations-body { display: flex; flex-direction: column; gap: 1rem; min-height: 0; min-width: 0; overflow-y: auto; overflow-wrap: anywhere; }
+.invitations-field, .invitations-form, .invitations-created, .invitations-uses { display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
+.invitations-form { gap: 1rem; width: 100%; max-width: 40rem; margin-inline: auto; }
+.invitations-field > p, .invitations-hint, .invitations-form > p, .invitations-uses > p { color: var(--muted-foreground); font-size: .875rem; }
+.invitations-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; min-width: 0; }
+.invitations-check { display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; }
+.invitations-status { display: flex; align-items: center; gap: .5rem; }
+.invitations-quota { display: flex; flex-direction: column; gap: .5rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--muted); }
+.invitations-quota > p { font-size: .875rem; }
+.invitations-list-heading, .invitations-card-title, .invitations-pagination, .invitations-pagination > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem; min-width: 0; }
+.invitations-list { display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
+.invitations-card { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 1rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); min-width: 0; }
+.invitations-card-content { display: flex; flex: 1 1 18rem; flex-direction: column; gap: .5rem; min-width: 0; }
+.invitations-card p, .invitations-pagination p { color: var(--muted-foreground); font-size: .875rem; }
+.invitations-card-title > span { color: var(--muted-foreground); font-size: .875rem; }
+.invitations-card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+@media (max-width: 47.99rem) {
+  .invitations-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .invitations-footer { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .invitations-footer > button { min-width: 0; min-height: 2.75rem; height: auto; white-space: normal; }
+  .invitations-card-actions { display: grid; width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

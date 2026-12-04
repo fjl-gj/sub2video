@@ -113,7 +113,8 @@ export function AdminLoadingRow({ columns }: { columns: number }) {
   )
 }
 
-export function TaskStatus({ status }: { status: string }) {
+export function TaskStatus({ status, reviewRequired }: { status: string; reviewRequired?: boolean }) {
+  if (reviewRequired) return <Badge variant="outline">待核对</Badge>
   const failed = status === '失败' || status === 'failed'
   const done = status === '已完成' || status === 'completed'
   return (

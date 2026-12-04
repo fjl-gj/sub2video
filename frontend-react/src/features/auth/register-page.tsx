@@ -16,6 +16,7 @@ import { AuthBrand } from './auth-brand'
 type PublicSettings = {
   registrationEnabled: boolean
   emailVerifyEnabled: boolean
+  invitationRequired?: boolean
 }
 
 export default function RegisterPage() {
@@ -25,6 +26,7 @@ export default function RegisterPage() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [verifyCode, setVerifyCode] = useState('')
+  const [inviteCode, setInviteCode] = useState(() => new URLSearchParams(window.location.hash.replace(/^#/, '')).get('invite') || '')
   const [agree, setAgree] = useState(false)
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -46,6 +48,7 @@ export default function RegisterPage() {
   const registrationOpen =
     settings.isSuccess && settings.data.registrationEnabled === true
   const verificationRequired = settings.data?.emailVerifyEnabled === true
+  const invitationRequired = settings.data?.invitationRequired === true
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())
   const canSubmit =
     registrationOpen &&
@@ -53,6 +56,7 @@ export default function RegisterPage() {
     validEmail &&
     password.length >= 8 &&
     agree &&
+    (!invitationRequired || !!inviteCode.trim()) &&
     (!verificationRequired || /^\d{6}$/.test(verifyCode.trim()))
 
   useEffect(() => {
@@ -83,11 +87,23 @@ export default function RegisterPage() {
     setRemaining(0)
   }
 
+  function changeInvitation(value: string) {
+    codeRequest.current += 1
+    setInviteCode(value)
+    setVerifyCode('')
+    setCodeNotice('')
+    setError('')
+    setSendingCode(false)
+    setDeadline(0)
+    setRemaining(0)
+  }
+
   async function requestCode() {
     if (
       !registrationOpen ||
       !verificationRequired ||
       !validEmail ||
+      (invitationRequired && !inviteCode.trim()) ||
       sendingCode ||
       busy ||
       remaining > 0
@@ -100,7 +116,7 @@ export default function RegisterPage() {
     try {
       const result = await api.post<{ countdown: number }>(
         '/auth/send-verify-code',
-        { email: email.trim() },
+        { email: email.trim(), ...(inviteCode.trim() ? { inviteCode: inviteCode.trim() } : {}) },
       )
       if (request !== codeRequest.current) return
       const seconds = Number.isFinite(result.countdown)
@@ -128,6 +144,7 @@ export default function RegisterPage() {
         password,
         displayName.trim(),
         verificationRequired ? verifyCode.trim() : '',
+        inviteCode.trim(),
       )
     } catch (failure) {
       setError(errorMessage(failure, '注册失败，请稍后重试。'))
@@ -189,6 +206,11 @@ export default function RegisterPage() {
                   <AlertDescription role="alert">{error}</AlertDescription>
                 </Alert>
               )}
+              <div className="space-y-2">
+                <Label htmlFor="register-invite">{invitationRequired ? '邀请码' : '邀请码（选填）'}</Label>
+                <Input id="register-invite" name="inviteCode" autoComplete="off" autoCapitalize="none" spellCheck={false} placeholder="输入收到的邀请码" value={inviteCode} onChange={event => changeInvitation(event.target.value)} maxLength={80} required={invitationRequired} disabled={busy} aria-describedby="register-invite-help" />
+                <p id="register-invite-help" className="text-sm text-muted-foreground">{invitationRequired ? '当前为邀请体验，新账号需要有效邀请码。' : '有邀请码时可填写；邀请码的体验额度将在注册成功后到账。'}</p>
+              </div>
               <div className="space-y-2">
                 <Label htmlFor="register-name">昵称</Label>
                 <Input
@@ -272,7 +294,7 @@ export default function RegisterPage() {
                       type="button"
                       variant="outline"
                       disabled={
-                        !validEmail || sendingCode || busy || remaining > 0
+                        !validEmail || (invitationRequired && !inviteCode.trim()) || sendingCode || busy || remaining > 0
                       }
                       onClick={() => void requestCode()}
                     >

@@ -233,7 +233,7 @@ test('project assets open in a small panel and can become references without dup
   const box = await panel.boundingBox()
   expect(box!.width).toBeLessThanOrEqual(320)
   await panel.getByRole('button', { name: '用作参考 画布图片.png', exact: true }).click()
-  await expect(panel).not.toBeVisible()
+  await expect(panel).toBeVisible()
   await expect.poll(() => fixture.getDocument().draft?.sourceMeta?.refs).toEqual([{ type: 'asset', id: 'asset_canvas' }])
   expect(fixture.getDocument().nodes).toHaveLength(1)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width)

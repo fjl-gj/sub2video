@@ -35,6 +35,7 @@ import type { AdminPage, AdminSupplier } from './contracts'
 import { SupplierConfiguration } from './supplier-configuration'
 import { PlatformConfiguration } from './catalog-management'
 import { VideoPricingDialog } from './video-pricing'
+import { WorkflowSelectionDialog } from './workflow-selection'
 import './admin.css'
 
 type SupplierForm = {
@@ -193,6 +194,7 @@ export function SuppliersPage() {
   const [configuring, setConfiguring] = useState<AdminSupplier | null>(null)
   const [platformOpen, setPlatformOpen] = useState(false)
   const [videoPricingOpen, setVideoPricingOpen] = useState(false)
+  const [workflowSelectionOpen, setWorkflowSelectionOpen] = useState(false)
   const [platformTab, setPlatformTab] = useState<'models' | 'images'>('models')
   const query = useQuery({
     queryKey: ['admin', 'suppliers', page, keyword],
@@ -233,7 +235,7 @@ export function SuppliersPage() {
       <PageHeader
         title="供应商"
         actions={
-          <><Button variant='outline' onClick={() => setVideoPricingOpen(true)}><Video />视频定价</Button><Button variant='outline' onClick={() => openPlatform('images')}><ImageIcon />图片配置</Button><Button variant='outline' onClick={() => openPlatform('models')}><SlidersHorizontal />平台配置</Button><Button onClick={() => openEditor(null)}>
+          <><Button variant='outline' onClick={() => setWorkflowSelectionOpen(true)}><SlidersHorizontal />工作流设置</Button><Button variant='outline' onClick={() => setVideoPricingOpen(true)}><Video />视频定价</Button><Button variant='outline' onClick={() => openPlatform('images')}><ImageIcon />图片配置</Button><Button variant='outline' onClick={() => openPlatform('models')}><SlidersHorizontal />平台配置</Button><Button onClick={() => openEditor(null)}>
             <Plus />
             添加供应商
           </Button></>
@@ -428,6 +430,7 @@ export function SuppliersPage() {
       </Dialog>
       <PlatformConfiguration open={platformOpen} onOpenChange={setPlatformOpen} initialTab={platformTab} />
       <VideoPricingDialog open={videoPricingOpen} onOpenChange={setVideoPricingOpen} />
+      <WorkflowSelectionDialog open={workflowSelectionOpen} onOpenChange={setWorkflowSelectionOpen} />
     </section>
   )
 }

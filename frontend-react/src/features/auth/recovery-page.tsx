@@ -24,6 +24,10 @@ export default function RecoveryPage({ reset = false }: { reset?: boolean }) {
     event.preventDefault()
     if (busy || settings.data?.passwordResetEnabled !== true || !email.trim()) return
     if (reset && (!token || password.length < 8 || password !== confirmation)) { setError(!token ? '重置链接无效，请重新获取。' : '请设置至少8位且两次一致的新密码。'); return }
+    if (reset && new TextEncoder().encode(password).length > 72) {
+      setError('密码的 UTF-8 编码长度最多 72 字节，请缩短后重试。')
+      return
+    }
     setBusy(true); setError('')
     try {
       await api.post(reset ? '/auth/reset-password' : '/auth/forgot-password', reset ? { email: email.trim(), token, newPassword: password } : { email: email.trim() })

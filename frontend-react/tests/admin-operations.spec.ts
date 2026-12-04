@@ -10,6 +10,9 @@ async function operations(page: Page, options?: { task?: 'unknown' | 'queued'; r
   await mockApi(page)
   const writes: Write[] = []
   let customers = [{ ...customer }]
+  let issueReceipt: Record<string, unknown> | null = null
+  let issueResolution: 'pending' | 'confirmed' | null = null
+  const issueState = (requestId?: string) => ({ revision: issueResolution === 'confirmed' ? '2' : issueReceipt ? '1' : '0', pending: issueResolution === 'pending' ? issueReceipt : null, request: requestId ? issueReceipt : null, resolution: requestId ? issueResolution : null })
   let detail: Record<string, unknown> = { ...fixtureTask, supplierCode: 'autodl', createdAt: customer.createdAt, updatedAt: customer.createdAt }
   if (options?.task) detail = { ...detail, status: options.task === 'unknown' ? '生成中' : '排队中', upstreamStatus: options.task === 'unknown' ? 'SUBMIT_UNKNOWN' : '', submitUncertain: options.task === 'unknown', providerRequestId: '', upstreamTaskId: '' }
   await page.route('**/api/v1/admin/**', async route => {
@@ -25,7 +28,8 @@ async function operations(page: Page, options?: { task?: 'unknown' | 'queued'; r
       if (path === '/admin/customers') { const next = { ...customer, id: 'cus_new', displayName: String(body.displayName), email: String(body.email), balance: 0, taskCount: 0 }; customers = [...customers, next]; return route.fulfill({ status: 201, json: { customer: next } }) }
       if (path === '/admin/customers/cus_1') { customers = customers.map(item => ({ ...item, ...body })); return route.fulfill({ json: { customer: customers[0] } }) }
       if (path.endsWith('/reset-password')) return route.fulfill({ json: { ok: true } })
-      if (path === '/admin/redeem-codes') return route.fulfill({ status: 201, json: { code: 'FIXTURE-ONLY-NOT-REDEEMABLE', ...body } })
+      if (path === '/admin/redeem-codes') { issueReceipt = { ...body, recordId: '27', maskedCode: '****-ABCD', createdAt: customer.createdAt }; issueResolution = 'pending'; return route.fulfill({ status: 201, json: { ...issueReceipt, code: 'FIXTURE-ONLY-NOT-REDEEMABLE', alreadyIssued: false, resolution: 'pending', state: issueState(String(body.requestId)) } }) }
+      if (path.startsWith('/admin/redeem-code-issuance/') && path.endsWith('/resolve')) { issueResolution = 'confirmed'; return route.fulfill({ json: { state: issueState(String(issueReceipt?.requestId)), resolution: 'confirmed', alreadyResolved: false } }) }
       if (path === '/admin/offerings' || path === '/admin/offerings/exec_1') return route.fulfill({ json: { ...offering, ...body } })
       if (path === '/admin/carriers' || path === '/admin/carriers/carrier_minimax') return route.fulfill({ json: { id: 'carrier_new', ...body } })
       if (path === '/admin/models' || path === '/admin/models/model_h3') return route.fulfill({ json: { id: 'model_new', ...body } })
@@ -37,6 +41,7 @@ async function operations(page: Page, options?: { task?: 'unknown' | 'queued'; r
       if (path.endsWith('/reconcile') || path.endsWith('/cancel')) { const refunded = path.endsWith('/cancel') || body.action === 'refund'; detail = { ...detail, upstreamStatus: refunded ? path.endsWith('/cancel') ? 'CANCELLED_BY_ADMIN' : 'FAILED' : 'RECONCILED', status: refunded ? '失败' : '生成中', submitUncertain: false }; return route.fulfill({ json: { task: { id: 'tsk_1', status: detail.status, upstreamStatus: detail.upstreamStatus }, refund: refunded ? 0.18 : 0, alreadyResolved: false } }) }
       return route.fulfill({ status: 501, json: { message: `Mock 写接口未覆盖: ${method} ${path}` } })
     }
+    if (path === '/admin/redeem-code-issuance') return route.fulfill({ json: issueState(url.searchParams.get('requestId') || undefined) })
     if (path === '/admin/customers') return route.fulfill({ json: list(customers) })
     if (path === '/admin/carriers') return route.fulfill({ json: { carriers: [{ id: 'carrier_minimax', code: 'minimax', name: 'MiniMax', description: '', enabled: true }], models: [{ id: 'model_h3', carrierId: 'carrier_minimax', code: 'h3', name: 'H3', description: '', enabled: true }] } })
     if (path === '/admin/creation-modes') return route.fulfill({ json: { items: [mode] } })
@@ -128,7 +133,8 @@ test('issues a bearer redeem code only after confirmation and clears it on close
   await dialog.getByRole('button', { name: '已保存，关闭', exact: true }).click()
   await page.getByRole('button', { name: '发放兑换码', exact: true }).click()
   await expect(page.getByLabel('新发放的兑换码')).toHaveCount(0)
-  expect(writes).toHaveLength(1)
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toMatchObject({ path: `/admin/redeem-code-issuance/${writes[0].body.requestId}/resolve`, body: { action: 'confirm', expectedRevision: '1' } })
 })
 
 test('editing execution sends all existing capability fields rather than a lossy patch', async ({ page }) => {
@@ -407,7 +413,7 @@ test('malformed code issuance does not invent a code or report completion', asyn
   const dialog = page.getByRole('dialog', { name: '发放钱包兑换码', exact: true })
   await dialog.getByRole('checkbox').check()
   await dialog.getByRole('button', { name: '确认发放兑换码', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('未能确认兑换码发行结果')
+  await expect(dialog.getByRole('alert').last()).toContainText('发放回执不完整')
   await expect(dialog.getByLabel('新发放的兑换码')).toHaveCount(0)
 })
 

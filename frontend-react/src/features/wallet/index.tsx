@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import './wallet.css'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ClientInvitations } from '@/features/invitations'
 
 type WalletInfo = { balance: number }
 type Transaction = {
@@ -58,7 +59,7 @@ export function WalletPage() {
   })
   const redeem = useMutation({
     mutationFn: () =>
-      api.post<{ credited: number; wallet: WalletInfo }>(
+      api.post<{ credited: number; ledgerId: string; alreadyRedeemed: boolean; wallet: WalletInfo }>(
         '/client/wallet/redeem',
         { code: code.trim() },
       ),
@@ -66,7 +67,8 @@ export function WalletPage() {
       queryClient.setQueryData<WalletInfo>(['wallet'], result.wallet)
       setCode('')
       setPage(1)
-      toast.success(`已兑换 ${money(result.credited)}`)
+      if (result.alreadyRedeemed) toast.info('已领取过，本次未重复入账')
+      else toast.success(`已兑换 ${money(result.credited)}`)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['wallet'] }),
         queryClient.invalidateQueries({ queryKey: ['wallet-transactions'] }),
@@ -85,7 +87,7 @@ export function WalletPage() {
   )
 
   return <div className="wallet-page">
-    <PageHeader title="钱包" actions={<Button variant="ghost" onClick={() => { void wallet.refetch(); void transactions.refetch() }} disabled={wallet.isFetching || transactions.isFetching}><RefreshCw className={wallet.isFetching || transactions.isFetching ? 'animate-spin' : ''} />刷新</Button>} />
+    <PageHeader title="钱包" actions={<><ClientInvitations /><Button variant="ghost" onClick={() => { void wallet.refetch(); void transactions.refetch() }} disabled={wallet.isFetching || transactions.isFetching}><RefreshCw className={wallet.isFetching || transactions.isFetching ? 'animate-spin' : ''} />刷新</Button></>} />
     <section className="wallet-overview">
       <div className="wallet-balance"><span className="wallet-section-label"><Wallet className="size-4" />可用余额</span>{wallet.isPending ? <Skeleton className="h-12 w-44" /> : wallet.isError ? <PageError error={wallet.error} retry={() => { void wallet.refetch() }} /> : <p className="wallet-amount" aria-label="可用余额">{money(wallet.data.balance)}</p>}<Link className="wallet-create-link" to="/app/create">继续创作<ArrowUpRight className="size-4" /></Link><p className="wallet-balance-note">确认生成后预扣，失败或取消成功后退款。</p></div>
       <div className="wallet-redeem"><h2 className="wallet-section-label"><Gift className="size-4" />兑换余额</h2><form onSubmit={submitCode} className="wallet-redeem-form space-y-3"><Label htmlFor="redeem-code">兑换码</Label><div className="wallet-redeem-controls"><Input id="redeem-code" placeholder="输入兑换码" autoComplete="off" value={code} onChange={event => { setCode(event.target.value); redeem.reset() }} disabled={redeem.isPending} /><Button type="submit" disabled={!code.trim() || redeem.isPending}>{redeem.isPending && <Loader2 className="animate-spin" />}确认兑换</Button></div>{redeem.isError && <p role="alert" className="text-sm text-destructive">{errorMessage(redeem.error, '兑换失败，请检查兑换码')}</p>}</form></div>

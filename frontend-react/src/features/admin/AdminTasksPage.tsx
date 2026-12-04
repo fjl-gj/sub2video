@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ClipboardList } from 'lucide-react'
 import { EmptyState, PageError, PageHeader } from '@/components/page-shell'
 import { Button } from '@/components/ui/button'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
   Dialog,
   DialogContent,
@@ -25,29 +26,42 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { api } from '@/lib/api'
+import { api, errorMessage } from '@/lib/api'
 import {
   ADMIN_PAGE_SIZE,
   AdminLoadingRow,
   AdminPagination,
   AdminSearch,
-  DetailField,
   TaskStatus,
-  formatDate,
   formatMoney,
 } from './admin-components'
 import type { AdminPage, AdminTask, AdminTaskDetail } from './contracts'
 import { TaskActions } from './task-actions'
+import { TaskDiagnostics } from './task-diagnostics'
 import { TaskKindBadge, TaskKindFilters, useTaskKindFilter } from '@/features/tasks/task-kind'
 import './admin.css'
 
 function TaskDetail({ id, onModeChange, onBusyChange }: { id: string; onModeChange: (title: string | null) => void; onBusyChange: (busy: boolean) => void }) {
-  const query = useQuery({
+  const [editing, setEditing] = useState(false)
+  const [requiresRead, setRequiresRead] = useState(false)
+  const query = useQuery<AdminTaskDetail>({
     queryKey: ['admin', 'task', id],
-    queryFn: () =>
-      api.get<AdminTaskDetail>(`/admin/tasks/${encodeURIComponent(id)}`),
+    enabled: !editing,
+    refetchOnReconnect: !editing,
+    refetchInterval: query => !editing && ['排队中', '生成中', 'queued', 'running'].includes(query.state.data?.status ?? '') ? 5000 : false,
+    queryFn: async ({ signal }) => {
+      const detail = await api.get<AdminTaskDetail>(`/admin/tasks/${encodeURIComponent(id)}`, undefined, { signal })
+      if (!detail || detail.id !== id || typeof detail.status !== 'string') throw new Error('任务详情回执不完整，请重新读取。')
+      return detail
+    },
   })
-  if (query.isError)
+  async function readTask() {
+    const result = await query.refetch({ throwOnError: true, cancelRefetch: true })
+    if (!result.data || result.data.id !== id) throw new Error('任务详情回执不完整，请重新读取。')
+    setRequiresRead(false)
+    return result.data
+  }
+  if (query.isError && !query.data)
     return (
       <PageError
         error={query.error}
@@ -68,45 +82,18 @@ function TaskDetail({ id, onModeChange, onBusyChange }: { id: string; onModeChan
   const task = query.data
 
   return (
-    <TaskActions task={task} onModeChange={onModeChange} onBusyChange={onBusyChange}><div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-3">
-        <TaskKindBadge kind={task.kind} />
-        <TaskStatus status={task.status} />
-        <span className="text-sm text-muted-foreground">{task.mode}</span>
-      </div>
-      <dl className="grid grid-cols-2 gap-5">
-        <div className="col-span-2">
-          <DetailField label="任务标题">{task.title}</DetailField>
-        </div>
-        <DetailField label="客户">{task.user || '未设置姓名'}</DetailField>
-        <DetailField label="客户邮箱">{task.userEmail}</DetailField>
-        {task.kind === 'image' ? <>
-          <DetailField label="图片模型">{task.imageParams?.modelCode || '—'}</DetailField>
-          <DetailField label="图片尺寸">{task.imageParams?.size || '—'}</DetailField>
-          <DetailField label="图片质量">{task.imageParams?.quality || '—'}</DetailField>
-          <DetailField label="数量">{task.imageParams?.count ?? 1} 张</DetailField>
-        </> : <>
-          <DetailField label="时长">{task.durationSec} 秒</DetailField>
-          <DetailField label="分辨率">{task.resolution || '—'}</DetailField>
-        </>}
-        <DetailField label="费用">{formatMoney(task.cost)}</DetailField>
-        <DetailField label="生成进度">{task.progress}%</DetailField>
-        <DetailField label="供应商">
-          {task.supplierCode || task.provider || '—'}
-        </DetailField>
-        <DetailField label="执行状态">{task.upstreamStatus || '—'}</DetailField>
-        <DetailField label="创建时间">{formatDate(task.createdAt)}</DetailField>
-        <DetailField label="更新时间">{formatDate(task.updatedAt)}</DetailField>
-      </dl>
-      {task.failReason && (
-        <div className="admin-notice">
-          <p className="mb-2 text-sm font-medium">失败原因</p>
-          <p className="break-words text-sm text-muted-foreground">
-            {task.failReason}
-          </p>
-        </div>
-      )}
-    </div></TaskActions>
+    <TaskActions
+      task={task}
+      onModeChange={title => { setEditing(title !== null); onModeChange(title) }}
+      onBusyChange={onBusyChange}
+      onReload={readTask}
+      onReadRequired={() => setRequiresRead(true)}
+      actionsDisabled={query.isFetching || query.isError || requiresRead}
+    >
+      {query.isError && <Alert variant="destructive"><AlertTitle>任务详情刷新失败</AlertTitle><AlertDescription>已保留上次读取的详情。{errorMessage(query.error)} 请刷新成功后再操作。</AlertDescription></Alert>}
+      {requiresRead && <Alert><AlertTitle>需要重新核对任务</AlertTitle><AlertDescription>任务状态已变化。请点击“刷新任务详情”，成功读取后再选择操作。</AlertDescription></Alert>}
+      <TaskDiagnostics task={task} refreshing={query.isFetching} onRefresh={() => { void readTask().catch(() => undefined) }} />
+    </TaskActions>
   )
 }
 
@@ -164,7 +151,7 @@ export function AdminTasksPage() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">全部状态</SelectItem>
-            {['排队中', '生成中', '已完成', '失败'].map((value) => (
+            {['待核对', '排队中', '生成中', '已完成', '失败'].map((value) => (
               <SelectItem key={value} value={value}>
                 {value}
               </SelectItem>
@@ -244,7 +231,7 @@ export function AdminTasksPage() {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <TaskStatus status={task.status} />
+                      <TaskStatus status={task.status} reviewRequired={task.reviewRequired} />
                     </TableCell>
                     <TableCell className="text-muted-foreground">
                       {task.provider || '—'}
@@ -288,14 +275,14 @@ export function AdminTasksPage() {
           if (!open && !detailBusy) { setSelected(null); setDetailTitle(null) }
         }}
       >
-        <DialogContent className="admin-dialog">
+        <DialogContent className="admin-dialog-wide admin-operations-dialog">
           <DialogHeader>
             <DialogTitle>{detailTitle || '任务详情'}</DialogTitle>
             <DialogDescription className="break-all">
               {selected?.id}
             </DialogDescription>
           </DialogHeader>
-          {selected && <TaskDetail id={selected.id} onModeChange={setDetailTitle} onBusyChange={setDetailBusy} />}
+          <div className="admin-operations-body">{selected && <TaskDetail id={selected.id} onModeChange={setDetailTitle} onBusyChange={setDetailBusy} />}</div>
         </DialogContent>
       </Dialog>
     </section>

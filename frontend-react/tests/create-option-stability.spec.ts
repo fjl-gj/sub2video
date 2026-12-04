@@ -4,12 +4,12 @@ import type { Options } from '../src/features/create/types'
 
 const oldOptions: Options = {
   durations: [5, 6, 10], resolutions: ['480p', '768p'], aspectRatios: ['16:9', '9:16'],
-  supportsGeneratedAudio: false, minImages: 0, maxImages: 0,
+  supportsGeneratedAudio: false, minImages: 0, maxImages: 0, maxReferenceAudios: 0,
   defaultDuration: 6, defaultResolution: '768p',
 }
 const newOptions: Options = {
   durations: [8], resolutions: ['1080p'], aspectRatios: ['9:16'],
-  supportsGeneratedAudio: false, minImages: 0, maxImages: 0,
+  supportsGeneratedAudio: false, minImages: 0, maxImages: 0, maxReferenceAudios: 0,
   defaultDuration: 8, defaultResolution: '1080p',
 }
 
@@ -34,8 +34,9 @@ async function selectModel(page: Page, name: 'H3' | 'H4') {
 }
 
 async function settled(page: Page) {
-  await expect(page.getByRole('button', { name: '创作偏好', exact: true })).toBeEnabled()
-  await expect(page.getByRole('button', { name: '创作偏好', exact: true })).toContainText('6 秒')
+  // Phone settings make the retained composer inert while the dialog is open.
+  await expect(page.getByRole('button', { name: '创作偏好', exact: true, includeHidden: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: '创作偏好', exact: true, includeHidden: true })).toContainText('6 秒')
 }
 
 test('a delayed model change retains preference values and DOM without moving the page or using the previous quote', async ({ page }) => {
@@ -64,7 +65,7 @@ test('a delayed model change retains preference values and DOM without moving th
   try {
     await page.goto('/app/create')
     await fillPrompt(page, '画面描述', '模型切换期间保留这段提示词')
-    const preferences = page.getByRole('button', { name: '创作偏好', exact: true })
+    const preferences = page.getByRole('button', { name: '创作偏好', exact: true, includeHidden: true })
     await settled(page)
     await preferences.click()
     await selectModel(page, 'H3')
@@ -110,8 +111,8 @@ test('a delayed model change retains preference values and DOM without moving th
     await expect(page.getByRole('option', { name: 'MiniMax / H3', exact: true })).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(panel).toBeVisible()
-    await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeDisabled()
-    await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '预估费用', exact: true, includeHidden: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '生成视频', exact: true, includeHidden: true })).toBeDisabled()
     expect(estimates).toHaveLength(1)
     expect(documents).toBe(1)
     expect(await page.evaluate(() => [
@@ -165,7 +166,7 @@ test('a late response from a model left during loading cannot replace the return
     await settled(page)
     await selectModel(page, 'H4')
     await expect.poll(() => requested).toBe(true)
-    await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '预估费用', exact: true, includeHidden: true })).toBeDisabled()
     await selectModel(page, 'H3')
     await expect(page.getByRole('combobox', { name: '模型', exact: true })).toContainText('H3')
     await expect(page.getByRole('combobox', { name: '时长', exact: true })).toContainText('6 秒')
@@ -199,8 +200,8 @@ test('a failed model-options request cannot quote with retained settings and ret
   await page.getByRole('button', { name: '创作偏好', exact: true }).click()
   await selectModel(page, 'H4')
   await expect(page.getByText('所选模型参数暂不可用', { exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeDisabled()
-  await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '预估费用', exact: true, includeHidden: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '生成视频', exact: true, includeHidden: true })).toBeDisabled()
   expect(estimates).toEqual([])
   fail = false
   await page.getByRole('button', { name: '收起创作偏好', exact: true }).click()
@@ -231,6 +232,6 @@ test('a model-options failure retains the most recently displayed model settings
   await expect(page.getByRole('combobox', { name: '时长', exact: true })).toContainText('8 秒')
   await expect(page.getByRole('combobox', { name: '分辨率', exact: true })).toContainText('1080P')
   await expect(page.getByRole('combobox', { name: '画面比例', exact: true })).toContainText('9:16')
-  await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeDisabled()
-  await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '预估费用', exact: true, includeHidden: true })).toBeDisabled()
+  await expect(page.getByRole('button', { name: '生成视频', exact: true, includeHidden: true })).toBeDisabled()
 })

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from '@tanstack/react-router'
-import { emptyDraft, type Draft } from './types'
+import { emptyDraft, type Draft, type DraftImage } from './types'
 import { removeEmptyPictureTriggers } from '@/lib/prompt-mentions'
 import { authPortal, portalForPath } from '@/lib/auth-portal'
 
@@ -17,7 +17,8 @@ type DraftRow = { draft: Draft; revision: string }
 function row(value: DraftRow | Draft | undefined): DraftRow {
   if (!value) return { draft: emptyDraft, revision: '' }
   const restored = 'draft' in value ? value : { draft: value, revision: '' }
-  return { ...restored, draft: { ...restored.draft, prompt: removeEmptyPictureTriggers(restored.draft.prompt || '') } }
+  const { audio, ...draft } = restored.draft as Draft & { audio?: DraftImage }
+  return { ...restored, draft: { ...draft, audios: draft.audios ?? (audio ? [audio] : []), prompt: removeEmptyPictureTriggers(draft.prompt || '') } }
 }
 async function readDraft(userId: string): Promise<DraftRow> {
   const db = await database()

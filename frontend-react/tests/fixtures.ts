@@ -273,6 +273,7 @@ export async function mockApi(
               ? 1
               : 0,
           maxImages: firstLast ? 2 : 9,
+          maxReferenceAudios: url.searchParams.get('modeId') === 'mode_multi' ? 3 : 0,
           defaultDuration: 6,
           defaultResolution: '768p',
         },
@@ -299,6 +300,8 @@ export async function mockApi(
       return route.fulfill({ json: list([supplier]) })
     if (path === '/admin/customers')
       return route.fulfill({ json: list([customer]) })
+    if (path === '/admin/redeem-code-issuance' && req.method() === 'GET')
+      return route.fulfill({ json: { revision: '0', pending: null, request: null, resolution: null } })
     if (path === '/admin/tasks')
       return route.fulfill({ json: list([fixtureTask]) })
     if (path.startsWith('/admin/tasks/'))

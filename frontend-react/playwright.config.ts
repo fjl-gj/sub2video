@@ -1,4 +1,31 @@
 import { defineConfig } from '@playwright/test'
+
+// Preserve Playwright 1.65's defaults when adding the Windows Chrome workaround.
+// Chrome 157's startup autofill checks can count as failed Windows logins:
+// https://issues.chromium.org/issues/541310282
+const playwrightDisabledFeatures = [
+  'AvoidUnnecessaryBeforeUnloadCheckSync',
+  'DestroyProfileOnBrowserClose',
+  'HttpsUpgrades',
+  'HttpsFirstBalancedModeAutoEnable',
+  'LensOverlay',
+  'MediaRouter',
+  'PaintHolding',
+  'ThirdPartyStoragePartitioning',
+  'AvoidCorsURLLoaderRestartOnRedirect',
+  'TcpPortRandomizationWin',
+  'OptimizationHints',
+  'NetworkTimeServiceQuerying',
+  'AimEnabled',
+  'PreconnectToSearch',
+  'msForceBrowserSignIn',
+  'msEdgeUpdateLaunchServicesPreferredVersion',
+]
+const windowsChromeDisabledFeatures = [
+  ...playwrightDisabledFeatures,
+  'AutofillAiWalletPrivatePasses',
+  'AutofillAmbientAutofill',
+]
 const remoteBaseURL = process.env.PLAYWRIGHT_BASE_URL
 if (!remoteBaseURL)
   throw new Error('请设置 PLAYWRIGHT_BASE_URL 为107上的测试构建地址；测试不会启动本地服务。')
@@ -13,7 +40,18 @@ export default defineConfig({
   use: {
     baseURL: remoteBaseURL,
     channel: 'chrome',
-    launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] },
+    launchOptions: {
+      ignoreDefaultArgs: [
+        '--hide-scrollbars',
+        ...(process.platform === 'win32'
+          ? [`--disable-features=${playwrightDisabledFeatures.join(',')}`]
+          : []),
+      ],
+      args:
+        process.platform === 'win32'
+          ? [`--disable-features=${windowsChromeDisabledFeatures.join(',')}`]
+          : [],
+    },
     locale: 'zh-CN',
     timezoneId: 'Asia/Shanghai',
     reducedMotion: 'reduce',

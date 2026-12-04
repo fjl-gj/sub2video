@@ -17,7 +17,7 @@
 .creation-tools { display: flex; flex-shrink: 0; align-items: center; min-width: 0; min-height: 2.75rem; gap: .25rem; }
 .creation-tools:has(.creation-materials > .creation-material-error) { flex-basis: 100%; max-width: 100%; flex-wrap: wrap; }
 .creation-modes { display: flex; flex-shrink: 0; min-width: 0; align-items: center; gap: .25rem; padding: .25rem; border-radius: 2rem; background: var(--canvas); }
-.creation-composer-toolbar > [data-slot='popover-trigger'] { margin-left: auto; width: 16rem; }
+.creation-composer-toolbar > .creation-preference-trigger { margin-left: auto; width: 16rem; }
 .creation-modes > button { display: flex; min-width: 0; align-items: center; justify-content: center; gap: .5rem; min-height: 2rem; padding: .5rem .75rem; border-radius: 2rem; color: var(--muted-foreground); font-size: .875rem; line-height: 1.25rem; white-space: nowrap; transition: background-color 150ms, color 150ms, box-shadow 150ms; }
 .creation-modes > button:hover { background: var(--accent); color: var(--foreground); }
 .creation-modes > button[aria-selected='true'] { background: var(--card); color: var(--foreground); box-shadow: var(--shadow-control); }
@@ -25,7 +25,7 @@
 .creation-modes svg { width: .875rem; height: .875rem; flex-shrink: 0; }
 .creation-preference-model { max-width: 7rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: .75rem; }
 .creation-preference-summary { color: var(--muted-foreground); font-size: .75rem; white-space: nowrap; }
-.creation-preferences[data-slot='popover-content'] { display: flex; flex-direction: column; width: min(42rem, calc(100vw - 2rem)); max-height: min(38rem, calc(100dvh - 2rem), var(--radix-popover-content-available-height, calc(100dvh - 2rem))); overflow: hidden; }
+.creation-preferences[data-slot='popover-content'], .creation-preferences[data-slot='dialog-content'] { display: flex; flex-direction: column; width: min(42rem, calc(100vw - 2rem)); max-width: min(42rem, calc(100vw - 2rem)); max-height: min(38rem, calc(100dvh - 2rem), var(--radix-popover-content-available-height, calc(100dvh - 2rem))); overflow: hidden; padding: 1.25rem; }
 .creation-preferences-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1.25rem; }
 .creation-preferences-heading h2 { font-size: 1rem; font-weight: 600; }
 .creation-preferences-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
@@ -46,8 +46,13 @@
 .creation-audio-row label { font-size: .75rem; }
 .creation-reference-audio { display: grid; gap: .5rem; padding-top: .5rem; border-top: 1px solid var(--border); }
 .creation-reference-audio > label { font-size: .75rem; }
+.creation-reference-audio-slot { display: grid; min-width: 0; gap: .5rem; padding-block: .5rem; border-bottom: 1px solid var(--border); }
+.creation-reference-audio-slot > label { font-size: .75rem; }
+.creation-reference-audio-slot > button { justify-self: start; }
+.creation-reference-audio-name { overflow-wrap: anywhere; }
 .creation-audio-file { font-size: .75rem; max-width: 100%; min-width: 0; }
-.creation-attached-audio { display: flex; align-items: center; width: fit-content; max-width: 100%; gap: .5rem; padding: .25rem .5rem .25rem .75rem; margin-bottom: .75rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--canvas); }
+.creation-attached-audios { display: flex; min-width: 0; flex-wrap: wrap; gap: .5rem; }
+.creation-attached-audio { display: flex; min-width: 0; align-items: center; width: fit-content; max-width: 100%; gap: .5rem; padding: .25rem .5rem .25rem .75rem; margin-bottom: .75rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--canvas); }
 .creation-attached-audio > svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
 .creation-attached-audio > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .75rem; }
 .creation-submit-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 1.5rem 1.5rem; }
@@ -88,7 +93,7 @@
 .creation-asset-folder .creation-asset-name { min-height: 1.5rem; }
 .creation-asset-folder-count { color: var(--muted-foreground); font-size: 12px; font-variant-numeric: tabular-nums; }
 @container creation-composer (max-width: 52rem) {
-  .creation-composer-toolbar > [data-slot='popover-trigger'] { flex-basis: 100%; width: 100%; margin-left: 0; }
+  .creation-composer-toolbar > .creation-preference-trigger { flex-basis: 100%; width: 100%; margin-left: 0; }
   .creation-preference-summary { margin-left: auto; }
 }
 @container creation-composer (max-width: 36rem) {
@@ -116,7 +121,7 @@
   .creation-modes { flex: 0 0 100%; gap: 0; padding: .25rem; }
   .creation-modes > button { flex: 1 1 auto; min-height: 2.75rem; padding-inline: .25rem; }
   .creation-modes svg { display: none; }
-  .creation-composer-toolbar > [data-slot='popover-trigger'] { width: 100%; justify-content: flex-start; }
+  .creation-composer-toolbar > .creation-preference-trigger { width: 100%; justify-content: flex-start; }
   .creation-preference-summary { margin-left: auto; }
   .creation-preference-model { max-width: 5rem; }
   .creation-submit-bar { flex-direction: column; align-items: stretch; gap: .75rem; padding: .75rem 1rem 1rem; }

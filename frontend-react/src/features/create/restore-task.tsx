@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import type { Source, TaskPayload } from './types'
 
-export type RestoreTaskData = { id: string; title: string; mode: string; modeId?: string; modelId?: string; prompt?: string; projectId?: string; canvasContext?: TaskPayload['canvasContext']; durationSeconds?: number; durationSec?: number; resolution?: string; aspectRatio?: string; generateAudio?: boolean; sourceMeta?: { first?: Source; last?: Source; refs?: Source[]; audio?: Source } }
+export type RestoreTaskData = { id: string; title: string; mode: string; modeId?: string; modelId?: string; prompt?: string; projectId?: string; canvasContext?: TaskPayload['canvasContext']; durationSeconds?: number; durationSec?: number; resolution?: string; aspectRatio?: string; generateAudio?: boolean; sourceMeta?: { first?: Source; last?: Source; refs?: Source[]; audio?: Source; audios?: Source[] } }
 export function RestoreTask({ taskId, blocked, onApply }: { taskId: string; blocked: boolean; onApply: (task: RestoreTaskData) => void }) {
   const [dismissed, setDismissed] = useState('')
   const [error, setError] = useState('')

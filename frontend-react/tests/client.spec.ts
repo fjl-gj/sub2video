@@ -299,6 +299,7 @@ test("delivered task saves to the chosen project and links to its real destinati
     if (route.request().url().endsWith("/save-to-project")) {
       expect(route.request().postDataJSON()).toEqual({
         projectId: "prj_client",
+        folderPath: ["视频", "正片镜头"],
       });
       saved = true;
       await route.fulfill({

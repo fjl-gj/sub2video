@@ -210,7 +210,11 @@ test('saving from task detail refreshes an already cached canvas asset panel imm
   let reads = 0
   await page.route('**/api/v1/client/projects/prj_1/assets*', route => { reads++; return route.fulfill({ json: { items: stored ? [asset, { ...asset, id: 'asset_new', name: '任务详情刚保存.png' }] : [asset] } }) })
   await page.route('**/api/v1/client/assets/asset_new', route => route.fulfill({ body: png, contentType: 'image/png' }))
-  await page.route('**/api/v1/client/tasks/tsk_image_origin/save-to-project', route => { stored = true; return route.fulfill({ json: { asset: { id: 'asset_new' }, path: ['资产', '图片'] } }) })
+  await page.route('**/api/v1/client/tasks/tsk_image_origin/save-to-project', route => {
+    expect(route.request().postDataJSON()).toEqual({ projectId: 'prj_1', folderPath: ['资产', '素材'] })
+    stored = true
+    return route.fulfill({ json: { asset: { id: 'asset_new' }, path: ['资产', '素材'] } })
+  })
   await openCanvas(page)
   await page.getByRole('button', { name: '项目资产', exact: true }).click()
   const panel = page.getByRole('complementary', { name: '项目资产展示' })

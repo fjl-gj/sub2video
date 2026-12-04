@@ -1,3 +1,5 @@
+import type { RoleBindingDraft } from '@/lib/role-bindings'
+
 export type InputType = 'text' | 'first_last' | 'multi_image' | 'unsupported'
 export type Catalog = {
   modes: Array<{
@@ -23,6 +25,7 @@ export type Options = {
   supportsGeneratedAudio: boolean
   minImages: number
   maxImages: number
+  maxReferenceAudios: number
   defaultDuration: number
   defaultResolution: string
 }
@@ -38,6 +41,7 @@ export type Source = { type: 'upload' | 'asset'; id: string }
 export type AssetSource = { type: 'asset'; id: string; name: string; url: string; projectId?: string; sourceTask?: string }
 export type UploadedSource = { type: 'upload'; id: string; name: string; url: string }
 export type DraftImage = File | AssetSource | UploadedSource | null
+export type RoleUpload = { key: string; audio: boolean; source: UploadedSource }
 export type TaskPayload = {
   // Historical pending requests have no amount; replay them unchanged to reconcile.
   expectedTotal?: number
@@ -56,10 +60,13 @@ export type TaskPayload = {
     last?: Source
     refs?: Source[]
     audio?: Source
+    audios?: Source[]
   }
 }
 export type Draft = {
   projectId?: string
+  roleBindings?: RoleBindingDraft
+  roleUploads?: RoleUpload[]
   canvasContext?: { projectId: string; nodeId: string; sourceNodeId?: string; groupId?: string }
   modeId: string
   modelId: string
@@ -69,7 +76,7 @@ export type Draft = {
   ratio: string
   generateAudio: boolean
   images: DraftImage[]
-  audio: DraftImage
+  audios: DraftImage[]
 }
 export const emptyDraft: Draft = {
   modeId: '',
@@ -80,5 +87,5 @@ export const emptyDraft: Draft = {
   ratio: '',
   generateAudio: false,
   images: [],
-  audio: null,
+  audios: [],
 }

@@ -20,6 +20,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { api } from '@/lib/api'
+import { AdminInvitations } from '@/features/invitations'
 import {
   ADMIN_PAGE_SIZE,
   AdminLoadingRow,
@@ -32,6 +33,8 @@ import {
 import type { AdminCustomer, AdminPage } from './contracts'
 import { CreateCustomer, CustomerActions } from './customer-actions'
 import { IssueCodeButton } from './issue-code'
+import { CustomerTransactions } from './customer-transactions'
+import { RedeemCodesButton } from './redeem-codes'
 import './admin.css'
 
 export function CustomersPage() {
@@ -42,6 +45,7 @@ export function CustomersPage() {
   const [selected, setSelected] = useState<AdminCustomer | null>(null)
   const [customerMode, setCustomerMode] = useState<string | null>(null)
   const [customerBusy, setCustomerBusy] = useState(false)
+  const [ledgerOpen, setLedgerOpen] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [createBusy, setCreateBusy] = useState(false)
   const query = useQuery({
@@ -58,7 +62,7 @@ export function CustomersPage() {
 
   return (
     <section className="admin-page">
-      <PageHeader title="客户" actions={<><IssueCodeButton /><Button onClick={() => setCreateOpen(true)}><UserPlus />创建客户</Button></>} />
+      <PageHeader title="客户" actions={<><AdminInvitations /><RedeemCodesButton /><IssueCodeButton /><Button onClick={() => setCreateOpen(true)}><UserPlus />创建客户</Button></>} />
       <AdminSearch
         value={search}
         onChange={setSearch}
@@ -159,7 +163,7 @@ export function CustomersPage() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => { setCustomerMode(null); setSelected(customer) }}
+                        onClick={() => { setCustomerMode(null); setLedgerOpen(false); setSelected(customer) }}
                         aria-label={`查看 ${customer.displayName || customer.email}`}
                       >
                         查看
@@ -188,12 +192,12 @@ export function CustomersPage() {
           if (!open && !customerBusy) { setSelected(null); setCustomerMode(null) }
         }}
       >
-        <DialogContent className='admin-dialog'>
+        <DialogContent className={ledgerOpen ? 'admin-dialog-wide admin-operations-dialog' : 'admin-dialog'}>
           <DialogHeader>
-            <DialogTitle>{customerMode || '客户资料'}</DialogTitle>
+            <DialogTitle>{ledgerOpen ? '客户账务流水' : customerMode || '客户资料'}</DialogTitle>
             <DialogDescription>{selected?.email}</DialogDescription>
           </DialogHeader>
-          {selected && (
+          {selected && (ledgerOpen ? <div className="admin-operations-body"><CustomerTransactions key={selected.id} customerId={selected.id} onBack={() => setLedgerOpen(false)} /></div> : (
             <CustomerActions customer={selected} onUpdated={setSelected} onModeChange={setCustomerMode} onBusyChange={setCustomerBusy}><dl className="grid grid-cols-2 gap-6 py-2">
               <DetailField label="姓名">
                 {selected.displayName || '未设置'}
@@ -214,8 +218,8 @@ export function CustomersPage() {
               <div className="col-span-2">
                 <DetailField label="客户编号">{selected.id}</DetailField>
               </div>
-            </dl></CustomerActions>
-          )}
+            </dl><div><Button variant="outline" onClick={() => setLedgerOpen(true)}>查看账务流水</Button></div></CustomerActions>
+          ))}
         </DialogContent>
       </Dialog>
       <Dialog open={createOpen} onOpenChange={open => { if (!createBusy) setCreateOpen(open) }}><DialogContent className='admin-dialog' aria-describedby={undefined}><DialogHeader><DialogTitle>创建客户</DialogTitle></DialogHeader>{createOpen && <CreateCustomer onBusyChange={setCreateBusy} onSaved={() => { setCreateOpen(false); void queryClient.invalidateQueries({ queryKey: ['admin', 'customers'] }) }} />}</DialogContent></Dialog>

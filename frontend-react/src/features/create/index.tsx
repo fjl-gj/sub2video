@@ -3,15 +3,16 @@ import axios from 'axios'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useSidebar } from '@/components/ui/sidebar'
-import { ArrowRight, AtSign, Loader2, Music2, Plus, RefreshCw, X, Type, Images, Image } from 'lucide-react'
+import { ArrowRight, AtSign, Loader2, Music2, Plus, RefreshCw, X, Type, Images, Image, Maximize2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { api, errorMessage, isDefiniteRejection } from '@/lib/api'
+import { createVideoTaskTitle } from '@/lib/task-title'
 import { useAuth } from '@/lib/auth'
 import { getAuthSession } from '@/lib/auth-session'
 import { PageError } from '@/components/page-shell'
 import { Button } from '@/components/ui/button'
 import { PromptEditor, type PromptEditorHandle, type PromptMention } from '@/components/ui/prompt-editor'
-import { invalidatePictureMentions, pictureMentionError, removePictureMention } from '@/lib/prompt-mentions'
+import { audioMentionError, invalidateAudioMentions, invalidatePictureMentions, pictureMentionError, removeAudioMention, removePictureMention } from '@/lib/prompt-mentions'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
@@ -23,6 +24,11 @@ import { AssetPicker } from './asset-picker'
 import { CreationPreferences } from './preferences'
 import { CreationMaterials } from './materials'
 import { PromptTemplates } from './prompt-templates'
+import { H3PromptEditor } from './h3-prompt-editor'
+import { AudioReferenceRepair } from './audio-reference-repair'
+import { RoleBindingsEditor } from './role-bindings-editor'
+import { useRoleReferences } from './use-role-references'
+import { attachmentKey, resolveRoleBindings } from '@/lib/role-bindings'
 import { RestoreTask, type RestoreTaskData } from './restore-task'
 import { RestoreImageReference } from './restore-image-reference'
 import { CreationModeNavigation } from './mode-navigation'
@@ -100,16 +106,32 @@ export default function CreatePage() {
     return () => window.removeEventListener('storage', changed)
   }, [auth.user?.id])
   const imageCount = draft.images.filter(Boolean).length
+  const audioCapacity = settings?.maxReferenceAudios || 0
+  const roleReferences = useRoleReferences(draft.images, draft.audios, mode?.inputType === 'multi_image')
+  const roleBinding = mode?.inputType === 'multi_image' && draft.roleBindings?.projectId === projectId ? draft.roleBindings : undefined
+  const roleBindingError = roleBinding ? !roleReferences.ready ? '正在核对角色素材身份…'
+    : roleReferences.error || resolveRoleBindings(roleBinding.roles, roleBinding.assignments, roleReferences.images, roleReferences.audios, generateAudio, audioCapacity).issues[0]
+      || (roleBinding.appliedPrompt !== draft.prompt ? '提示词已变化，请打开“角色对应”重新预览并确认。' : '') : ''
+  const audioNumbers = generateAudio ? draft.audios.flatMap((file, index) => file ? [index + 1] : []) : []
+  const localReferenceBytes = [...draft.images, ...(generateAudio ? draft.audios : [])].reduce((total, file) => total + (file instanceof File ? file.size : 0), 0)
   const materialsReady = mode?.inputType === 'text' || (mode?.inputType === 'first_last'
     ? !!draft.images[0] && !!draft.images[1]
     : imageCount >= (settings?.minImages || 1) && imageCount <= (settings?.maxImages || 9))
-  const promptMentions: PromptMention[] = mode?.inputType === 'text' ? [] : draft.images.flatMap((file, index) => file ? [{ id: `picture-${index + 1}`, label: `图片${index + 1} · ${file.name}`, text: `@图片${index + 1}` }] : [])
+  const promptMentions: PromptMention[] = [
+    ...(mode?.inputType === 'text' ? [] : draft.images.flatMap((file, index) => file ? [{ id: `picture-${index + 1}`, label: `图片${index + 1} · ${file.name}`, text: `@图片${index + 1}` }] : [])),
+    ...(generateAudio ? draft.audios.flatMap((file, index) => file ? [{ id: `audio-${index + 1}`, label: `音频${index + 1} · ${file.name}`, text: `<Audio ${index + 1}>` }] : []) : []),
+  ]
+  const audioReferenceError = audioMentionError(draft.prompt, audioNumbers, audioCapacity)
   const mentionError = pictureMentionError(draft.prompt, mode?.inputType === 'text' ? [] : draft.images.flatMap((file, index) => file ? [index + 1] : []))
-  const canEstimate = !addingReferences && parametersReady && !!mode?.enabled && !!settings && !!duration && !!resolution && !!ratio && materialsReady && !mentionError
+    || (!generateAudio && draft.audios.some(Boolean) && audioReferenceError ? '自动生成音频已关闭，参考音频和提示词已保留。请重新开启，或修复音频引用后再生成。' : audioReferenceError)
+    || (generateAudio && draft.audios.some(file => !file) ? '参考音频缺失，请重新选择。' : '')
+    || (generateAudio && draft.audios.length > audioCapacity ? `当前模式最多支持 ${audioCapacity} 个参考音频，请移除多余音频。` : '')
+    || (localReferenceBytes > 50 * 1024 * 1024 ? '参考图片和音频合计不能超过 50 MB，请减少素材或压缩文件。' : '')
+  const canEstimate = !addingReferences && parametersReady && !!mode?.enabled && !!settings && !!duration && !!resolution && !!ratio && materialsReady && !mentionError && !roleBindingError
   const fingerprint = JSON.stringify([
     projectId, canvasContext, mode?.id, modelId, duration, resolution, ratio, generateAudio,
     draft.images.map(file => file instanceof File ? [file.name, file.size, file.lastModified] : file ? [file.type, file.id] : null),
-    draft.audio instanceof File ? [draft.audio.name, draft.audio.size, draft.audio.lastModified] : draft.audio ? [draft.audio.type, draft.audio.id] : null,
+    draft.audios.map(file => file instanceof File ? [file.name, file.size, file.lastModified] : file ? [file.type, file.id] : null),
   ])
   useEffect(() => { active.current = true; return () => { active.current = false } }, [])
   useEffect(() => {
@@ -142,7 +164,7 @@ export default function CreatePage() {
     const meta: NonNullable<TaskPayload['sourceMeta']> = mode?.inputType === 'first_last'
       ? { first: references[0], last: references[1] }
       : mode?.inputType === 'multi_image' ? { refs: references } : {}
-    if (generateAudio && draft.audio) meta.audio = { type: draft.audio instanceof File ? 'upload' : draft.audio.type, id: draft.audio instanceof File ? 'local-preview-audio' : draft.audio.id }
+    if (generateAudio && draft.audios.length) meta.audios = draft.audios.map((file, index) => ({ type: file instanceof File ? 'upload' : file!.type, id: file instanceof File ? 'local-preview-audio-' + index : file!.id }))
     return meta
   }
   function parameters(): Omit<TaskPayload, 'title' | 'prompt' | 'expectedTotal'> {
@@ -153,7 +175,7 @@ export default function CreatePage() {
     const sequence = ++estimateSequence.current
     setEstimating(true); setEstimate(null); setEstimateError(''); setSubmitError('')
     try {
-      const result = await api.post<Estimate>('/client/tasks/estimate', parameters())
+      const result = await api.post<Estimate>('/client/tasks/estimate', { ...parameters(), prompt: draft.prompt })
       if (active.current && sequence === estimateSequence.current) setEstimate(result)
     } catch (error) {
       if (active.current && sequence === estimateSequence.current) setEstimateError(errorMessage(error))
@@ -183,6 +205,10 @@ export default function CreatePage() {
         const references: Source[] = []
         if (mode?.inputType !== 'text') for (const file of draft.images.filter((item): item is NonNullable<DraftImage> => !!item)) {
           if (!(file instanceof File)) { references.push({ type: file.type, id: file.id }); continue }
+          const savedKey = draft.roleUploads?.length ? await attachmentKey(file) : ''
+          assertSession()
+          const savedUpload = draft.roleUploads?.find(upload => !upload.audio && upload.key === savedKey)
+          if (savedUpload) { references.push({ type: savedUpload.source.type, id: savedUpload.source.id }); continue }
           const form = new FormData(); form.append('file', file)
           const uploaded = await api.upload<{ id: string }>('/client/uploads', form)
           assertSession()
@@ -190,17 +216,24 @@ export default function CreatePage() {
           references.push({ type: 'upload', id: uploaded.id })
         }
         const meta = sourceMeta(references)
-        const referenceAudio = draft.audio
-        if (generateAudio && referenceAudio) {
-          if (referenceAudio instanceof File) {
-            const form = new FormData(); form.append('file', referenceAudio)
-            const uploaded = await api.upload<{ id: string }>('/client/uploads/reference-audio', form)
-            assertSession()
-            if (typeof uploaded.id !== 'string' || !uploaded.id.trim()) throw new Error('音频上传未返回有效编号，请重新上传。')
-            meta.audio = { type: 'upload', id: uploaded.id }
-          } else meta.audio = { type: referenceAudio.type, id: referenceAudio.id }
+        if (generateAudio && draft.audios.length) {
+          meta.audios = []
+          for (const referenceAudio of draft.audios) {
+            if (!referenceAudio) throw new Error('参考音频缺失，请重新选择。')
+            if (referenceAudio instanceof File) {
+              const savedKey = draft.roleUploads?.length ? await attachmentKey(referenceAudio) : ''
+              assertSession()
+              const savedUpload = draft.roleUploads?.find(upload => upload.audio && upload.key === savedKey)
+              if (savedUpload) { meta.audios.push({ type: savedUpload.source.type, id: savedUpload.source.id }); continue }
+              const form = new FormData(); form.append('file', referenceAudio)
+              const uploaded = await api.upload<{ id: string }>('/client/uploads/reference-audio', form)
+              assertSession()
+              if (typeof uploaded.id !== 'string' || !uploaded.id.trim()) throw new Error('音频上传未返回有效编号，请重新上传。')
+              meta.audios.push({ type: 'upload', id: uploaded.id })
+            } else meta.audios.push({ type: referenceAudio.type, id: referenceAudio.id })
+          }
         }
-        request = { requestId: requestId(), payload: { ...parameters(), expectedTotal: estimate.billing.estimatedTotal, title: draft.prompt.trim().slice(0, 36), prompt: draft.prompt.trim(), sourceMeta: meta } }
+        request = { requestId: requestId(), payload: { ...parameters(), expectedTotal: estimate.billing.estimatedTotal, title: createVideoTaskTitle(draft.prompt, mode?.name || '视频创作', duration), prompt: draft.prompt.trim(), sourceMeta: meta } }
         await savePending(userId, request); setPending(request)
       }
       if (!request) throw new Error('没有可恢复的提交记录。')
@@ -248,13 +281,30 @@ export default function CreatePage() {
       setSubmitError(errorMessage(error))
     } finally { setSubmitting(false) }
   }
-  function chooseAudio(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0]
-    if (file) {
-      if (file.size > 50 * 1024 * 1024 || !/\.(mp3|wav|flac)$/i.test(file.name)) toast.error('请选择 50 MB 以内的 MP3、WAV 或 FLAC 音频。')
-      else update({ audio: file })
-    }
-    event.target.value = ''
+  function chooseAudio(event: ChangeEvent<HTMLInputElement>, index?: number) {
+    const files = Array.from(event.currentTarget.files || [])
+    event.currentTarget.value = ''
+    if (locked || !parametersReady || !generateAudio || !audioCapacity) return
+    const valid = files.filter(file => {
+      if (file.size > 0 && file.size <= 50 * 1024 * 1024 && /\.(mp3|wav|flac)$/i.test(file.name)) return true
+      toast.error(`${file.name}：请选择 50 MB 以内的 MP3、WAV 或 FLAC 音频。`)
+      return false
+    })
+    if (!valid.length) return
+    const audios = [...draft.audios]
+    if (index !== undefined) {
+      if (index < 0 || index >= audios.length) return
+      audios[index] = valid[0]
+    } else audios.push(...valid.slice(0, Math.max(0, audioCapacity - audios.length)))
+    update({ audios })
+    if (index === undefined && valid.length > audioCapacity - draft.audios.length) toast.message(`当前模式最多 ${audioCapacity} 个参考音频，超出部分未加入。`)
+  }
+  function removeAudio(index: number) {
+    if (locked) return
+    update({ audios: draft.audios.filter((_, current) => current !== index), prompt: removeAudioMention(draft.prompt, index) })
+  }
+  function changePreferences(patch: Partial<typeof draft>) {
+    update(patch)
   }
   function applyOriginalTask(task: RestoreTaskData) {
     const originalMode = modes.find(item => item.id === task.modeId) || modes.find(item => item.name === task.mode)
@@ -267,8 +317,8 @@ export default function CreatePage() {
       : originalMode.inputType === 'multi_image' ? (task.sourceMeta?.refs || []).map((source, index) => asImage(source, '原参考图 ' + (index + 1))) : []
     const restoredProject = incomingContext?.projectId || task.projectId || projectId
     update({ projectId: restoredProject, canvasContext: incomingContext || (task.canvasContext && restoredProject ? newVideoContext(restoredProject, task.canvasContext) : undefined), modeId: originalMode.id, modelId: task.modelId || '', prompt: task.prompt || '', duration: task.durationSeconds || task.durationSec || 0,
-      resolution: task.resolution || '', ratio: task.aspectRatio || '', generateAudio: !!task.generateAudio, images,
-      audio: asImage(task.sourceMeta?.audio, '原参考音频') })
+      resolution: task.resolution || '', ratio: task.aspectRatio || '', generateAudio: !!task.generateAudio, images, roleBindings: undefined,
+      audios: (task.sourceMeta?.audios || (task.sourceMeta?.audio ? [task.sourceMeta.audio] : [])).map((source, index) => asImage(source, index ? `原参考音频 ${index + 1}` : '原参考音频')) })
     setEstimate(null); toast.success('已恢复原参数，请检查素材并重新预估。')
   }
   const pickAsset = (index: number) => {
@@ -296,7 +346,7 @@ export default function CreatePage() {
 
   function changeMode(next: Catalog['modes'][number]) {
     if (locked || !next.enabled || next.id === mode?.id) return
-    update({ modeId: next.id, modelId: '', prompt: invalidatePictureMentions(draft.prompt), images: [], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' })
+    update({ modeId: next.id, modelId: '', prompt: invalidateAudioMentions(invalidatePictureMentions(draft.prompt)), images: [], audios: [], generateAudio: false, duration: 0, resolution: '', ratio: '' })
     setEstimate(null)
   }
   async function addReferenceImages(files: File[]) {
@@ -357,7 +407,7 @@ export default function CreatePage() {
         images[index] = file
       }
       if (accepted.length) {
-        update(sameMode ? { images } : { modeId: nextMode.id, modelId: '', images, audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' })
+        update(sameMode ? { images } : { modeId: nextMode.id, modelId: '', images, audios: [], generateAudio: false, duration: 0, resolution: '', ratio: '' })
         setEstimate(null)
       }
       if (files.length > 1 || accepted.length !== files.length) {
@@ -389,7 +439,7 @@ export default function CreatePage() {
       throw new Error('模板所需的创作模式当前不可用，请选择其他模板。')
     }
     const sameMode = nextMode.id === mode?.id
-    update({ prompt, modeId: nextMode.id, ...(sameMode ? {} : { modelId: '', images: [], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' }) })
+    update({ prompt, modeId: nextMode.id, ...(sameMode ? {} : { modelId: '', images: [], audios: [], generateAudio: false, duration: 0, resolution: '', ratio: '' }) })
     setEstimate(null)
     setSubmitError('')
     toast.success('模板已带入草稿，请准备素材并重新预估。')
@@ -407,8 +457,48 @@ export default function CreatePage() {
 
     <section className="creation-composer" aria-label="镜头编辑器" aria-busy={catalog.isPending || options.isFetching || !local.ready || addingReferences}>
       <fieldset disabled={locked} className="creation-editor-fields" onDragOverCapture={event => { if ((event.target as Element).closest?.('.prompt-textarea') && event.dataTransfer.types.includes('Files')) event.preventDefault() }} onDropCapture={event => { if (!(event.target as Element).closest?.('.prompt-textarea') || !event.dataTransfer.types.includes('Files')) return; event.preventDefault(); event.stopPropagation(); void addReferenceImages(Array.from(event.dataTransfer.files)) }}>
-        <PromptEditor ref={promptRef} id="prompt" label="画面描述" value={draft.prompt} onChange={value => update({ prompt: value })} placeholder="描述画面、动作和镜头运动…" disabled={locked} maxLength={4000} mentions={promptMentions} onDropFile={addReferenceImage} onAddReference={openReferenceImages} />
-        {generateAudio && draft.audio && <div className="creation-attached-audio"><Music2 aria-hidden="true" /><span>{draft.audio.name}</span><Button type="button" size="icon" variant="ghost" aria-label="移除参考音频" onClick={() => update({ audio: null })}><X /></Button></div>}
+        <PromptEditor ref={promptRef} id="prompt" label="画面描述" header={mode?.inputType === 'multi_image' ? <div className="prompt-editor-heading">
+          <span className="text-sm font-medium" aria-hidden="true">画面描述</span>
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            <RoleBindingsEditor
+              key={projectId}
+              projectId={projectId}
+              projectName={projects.data?.items.find(project => project.id === projectId)?.name || '当前项目'}
+              prompt={draft.prompt}
+              images={draft.images}
+              audios={draft.audios}
+              imageReferences={roleReferences.images}
+              audioReferences={roleReferences.audios}
+              generateAudio={generateAudio}
+              maxReferenceAudios={audioCapacity}
+              maxImages={settings?.maxImages || 9}
+              disabled={locked || addingReferences || !parametersReady || !roleReferences.ready || !!roleReferences.error}
+              contextKey={JSON.stringify([fingerprint, referenceRevision.current])}
+              value={roleBinding}
+              uploads={draft.roleUploads}
+              onUploadsSaved={roleUploads => { if (!locked) local.update({ roleUploads }) }}
+              onApply={(roleBindings, prompt, materials) => {
+                if (!locked && !addingReferences && parametersReady) update({ roleBindings, prompt, ...materials })
+              }}
+              onClear={() => { if (!locked) update({ roleBindings: undefined }) }}
+              onUseSources={(images, audios) => {
+                if (!locked && !addingReferences && parametersReady) update({ images, audios })
+              }}
+            />
+            <H3PromptEditor
+              value={draft.prompt}
+              contextKey={JSON.stringify([fingerprint, referenceRevision.current])}
+              disabled={locked || addingReferences || !parametersReady}
+              images={draft.images.flatMap((image, index) => image ? [{ number: index + 1, name: image.name }] : [])}
+              audios={generateAudio ? draft.audios.flatMap((audio, index) => audio ? [{ number: index + 1, name: audio.name }] : []) : []}
+              generateAudio={generateAudio}
+              maxReferenceAudios={audioCapacity}
+              onApply={prompt => { if (!locked && !addingReferences && parametersReady) update({ prompt }) }}
+            />
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="展开编辑画面描述" disabled={locked} onClick={() => promptRef.current?.open()}><Maximize2 /></Button>
+          </div>
+        </div> : undefined} value={draft.prompt} onChange={value => update({ prompt: value })} placeholder="描述画面、动作和镜头运动…" disabled={locked} maxLength={4000} mentions={promptMentions} onDropFile={addReferenceImage} onAddReference={openReferenceImages} />
+        {generateAudio && <div className="creation-attached-audios">{draft.audios.map((audio, index) => audio && <div className="creation-attached-audio" key={index}><Music2 aria-hidden="true" /><span title={audio.name}>{`音频 ${index + 1} · <Audio ${index + 1}> · `}<span>{audio.name}</span></span><Button type="button" size="icon" variant="ghost" aria-label={`移除参考音频 ${index + 1}`} onClick={() => removeAudio(index)}><X /></Button></div>)}</div>}
         <div className="creation-composer-toolbar">
           <div className="creation-modes" role="tablist" aria-label="创作模式">{modes.map(item => {
               const Icon = item.inputType === 'text' ? Type : item.inputType === 'first_last' ? Image : Images
@@ -416,16 +506,35 @@ export default function CreatePage() {
           })}</div>
           <div className="creation-tools">
             <Button type="button" size="icon" variant="ghost" aria-label="添加本地参考图片" title="添加参考图片" disabled={locked || addingReferences} aria-busy={addingReferences} onClick={openReferenceImages}><Plus /></Button>
-            <Button type="button" size="icon" variant="ghost" aria-label="插入图片引用" title="插入图片引用" disabled={locked || addingReferences} onClick={() => promptRef.current?.insertMention()}><AtSign /></Button>
-            {(mode?.inputType === 'first_last' || mode?.inputType === 'multi_image') && <CreationMaterials key={mode.inputType} inputType={mode.inputType} images={draft.images} maxImages={mode.inputType === 'first_last' ? 2 : settings?.maxImages || 1} disabled={locked} onChange={changeMaterial} onAssetPick={pickAsset} />}
+            <Button type="button" size="icon" variant="ghost" aria-label={audioNumbers.length ? '插入素材引用' : '插入图片引用'} title="插入素材引用" disabled={locked || addingReferences} onClick={() => promptRef.current?.insertMention()}><AtSign /></Button>
+            {(mode?.inputType === 'first_last' || mode?.inputType === 'multi_image') && <CreationMaterials key={mode.inputType} inputType={mode.inputType} images={draft.images} maxImages={mode.inputType === 'first_last' ? 2 : settings?.maxImages || 1} disabled={locked} assetPickerOpen={pickerIndex !== null} onChange={changeMaterial} onAssetPick={pickAsset} />}
             <input ref={quickImageInput} type="file" accept="image/jpeg,image/png,image/webp" multiple aria-label="添加本地参考图" className="sr-only" tabIndex={-1} disabled={locked || addingReferences} onChange={event => { const files = Array.from(event.currentTarget.files || []); event.currentTarget.value = ''; void addReferenceImages(files) }} />
           </div>
-          <CreationPreferences catalog={catalog.data} models={models} modelId={modelId} settings={settings} duration={duration} resolution={resolution} ratio={ratio} generateAudio={generateAudio} audioName={draft.audio?.name} disabled={locked || !settings} parametersReady={parametersReady} parametersPending={options.isFetching} update={update} onAudioChange={chooseAudio} />
+          <CreationPreferences catalog={catalog.data} models={models} modelId={modelId} settings={settings} duration={duration} resolution={resolution} ratio={ratio} generateAudio={generateAudio} audios={draft.audios} disabled={locked || !settings} parametersReady={parametersReady} parametersPending={options.isFetching} update={changePreferences} onAudioChange={chooseAudio} onAudioRemove={removeAudio} />
         </div>
       </fieldset>
       {(catalog.isPending || options.isPending && mode && !settings || !local.ready) && <p role="status" className="sr-only">正在读取创作能力与草稿…</p>}
       {options.error && <div className="creation-inline-error"><PageError error={options.error} retry={() => { void options.refetch() }} /></div>}
       {mentionError && <p role="alert" className="creation-inline-error">{mentionError}</p>}
+      {audioReferenceError && <AudioReferenceRepair
+        value={draft.prompt}
+        contextKey={JSON.stringify([fingerprint, referenceRevision.current])}
+        audios={draft.audios.flatMap((audio, index) => audio ? [{ number: index + 1, name: audio.name }] : [])}
+        capacity={audioCapacity}
+        canGenerateAudio={!!settings?.supportsGeneratedAudio}
+        hasRoleBindings={!!roleBinding}
+        disabled={locked || addingReferences || !parametersReady}
+        onApply={prompt => {
+          if (locked || addingReferences || !parametersReady || !settings?.supportsGeneratedAudio) return
+          update({ prompt, generateAudio: true, ...(roleBinding ? { roleBindings: {
+            ...roleBinding,
+            assignments: roleBinding.assignments.map(assignment => ({ ...assignment, audioKey: undefined })),
+            appliedPrompt: '',
+          } } : {}) })
+          toast.success('音频引用已修复，自动生成音频已开启。')
+        }}
+      />}
+      {roleBindingError && <p role="alert" className="creation-inline-error">{roleBindingError}</p>}
       {estimateError && <p role="alert" className="creation-inline-error">{estimateError}</p>}
       {submitError && <p role="alert" className="creation-inline-error">{submitError}</p>}
       <div className="creation-submit-bar">
@@ -443,7 +552,7 @@ export default function CreatePage() {
       if (trigger?.isConnected && !trigger.matches(':disabled')) trigger.focus()
     }} onSelect={asset => { if (pickerIndex === null) return; changeMaterial(pickerIndex, asset); setPickerIndex(null) }} />
     <RestoreTask taskId={fromTask} blocked={locked || !!pending || !!pendingError || !catalog.data} onApply={applyOriginalTask} />
-    <RestoreImageReference assetId={fromTask ? '' : fromImage} blocked={locked || !!pending || !!pendingError || !catalog.data || !modes.some(item => item.enabled && item.inputType === 'multi_image')} onApply={source => { const imageMode = modes.find(item => item.enabled && item.inputType === 'multi_image'); if (!imageMode) return; update({ projectId: incomingContext?.projectId || validContextId(search.get('project')) || projectId, canvasContext: incomingContext, modeId: imageMode.id, modelId: '', images: [source], audio: null, generateAudio: false, duration: 0, resolution: '', ratio: '' }); setEstimate(null); toast.success('参考图片已带入，请检查提示词并重新预估。') }} />
+    <RestoreImageReference assetId={fromTask ? '' : fromImage} blocked={locked || !!pending || !!pendingError || !catalog.data || !modes.some(item => item.enabled && item.inputType === 'multi_image')} onApply={source => { const imageMode = modes.find(item => item.enabled && item.inputType === 'multi_image'); if (!imageMode) return; update({ projectId: incomingContext?.projectId || validContextId(search.get('project')) || projectId, canvasContext: incomingContext, modeId: imageMode.id, modelId: '', images: [source], audios: [], generateAudio: false, duration: 0, resolution: '', ratio: '' }); setEstimate(null); toast.success('参考图片已带入，请检查提示词并重新预估。') }} />
     <Dialog open={confirm} onOpenChange={setConfirm}><DialogContent><DialogHeader><DialogTitle>确认生成这个镜头？</DialogTitle><DialogDescription>确认金额 ¥ {estimate?.billing.estimatedTotal.toFixed(2)}。价格变化需重新预估确认，图片与音频将在提交时上传。</DialogDescription></DialogHeader><p className="line-clamp-4 text-sm leading-7">{draft.prompt}</p>{local.conflict && <p role="alert" className="text-sm text-destructive">草稿已在其他页面更新，请返回编辑并读取最新草稿。</p>}<DialogFooter><Button variant="outline" onClick={() => setConfirm(false)}>继续编辑</Button><Button disabled={locked || !canEstimate || !estimateReady || estimating || !draft.prompt.trim() || !!pending || !!pendingError} onClick={() => { void submit() }}>确认并生成</Button></DialogFooter></DialogContent></Dialog>
   </div>
 }

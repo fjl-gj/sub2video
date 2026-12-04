@@ -254,8 +254,9 @@ test('closing and reopening restores the initial project and clears the last pro
   state.assets.set('prj_a', [...initialAssets, { id: 'new_upload', name: '刚上传的参考图片.png', type: 'image', folderPath: [] }])
   await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  await page.getByRole('button', { name: '管理参考图片', exact: true }).click()
-  await page.getByRole('button', { name: '从资产选择', exact: true }).click()
+  const preview = page.getByRole('dialog', { name: '图片预览', exact: true })
+  await expect(preview).toBeVisible()
+  await preview.getByRole('button', { name: '从资产选择', exact: true }).click()
   await expect(dialog.getByRole('combobox', { name: '项目', exact: true })).toContainText('雪原短片')
   await expect(dialog.getByRole('textbox', { name: '搜索图片', exact: true })).toHaveValue('')
   await expectRoot(dialog)
@@ -284,6 +285,8 @@ test('selecting an owned image preserves its real project and source task while 
       stored.onerror = () => { db.close(); reject(stored.error) }
     }
   }))).toMatchObject({ type: 'asset', id: 'foreign', projectId: 'prj_b', sourceTask: 'tsk_source_foreign' })
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog', { name: '图片预览', exact: true })).not.toBeVisible()
   await page.getByRole('button', { name: '预估费用', exact: true }).click()
   await expect.poll(() => state.estimates.length).toBe(1)
   expect(state.estimates[0]).toMatchObject({ projectId: 'prj_a', sourceMeta: { refs: [{ type: 'asset', id: 'foreign' }] } })

@@ -9,8 +9,8 @@ function path(value: string) {
 }
 
 export const api = {
-  async get<T>(url: string, params?: Query): Promise<T> {
-    return (await http.get<T>(path(url), { params })).data
+  async get<T>(url: string, params?: Query, config?: AxiosRequestConfig): Promise<T> {
+    return (await http.get<T>(path(url), { ...config, params })).data
   },
   async post<T>(
     url: string,

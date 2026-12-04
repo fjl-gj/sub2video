@@ -246,10 +246,11 @@ test('image task details preview and download an image and save it through the e
   expect((await downloadPromise).suggestedFilename()).toBe('雾中的山谷.png')
   await page.getByRole('button', { name: '保存到资产', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '保存到资产', exact: true })
-  await expect(dialog).toContainText('图片会保存到所选项目的图片资产目录。')
+  await expect(dialog).toContainText('选择项目和已有文件夹。保存后可在资产中查看。')
+  await expect(dialog.getByRole('navigation', { name: '保存目录路径', exact: true })).toHaveText('项目根目录资产素材')
   await dialog.getByRole('button', { name: '保存图片', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  expect(writes).toEqual([{ path: '/api/v1/client/tasks/tsk_image/save-to-project', body: { projectId: 'prj_1' } }])
+  expect(writes).toEqual([{ path: '/api/v1/client/tasks/tsk_image/save-to-project', body: { projectId: 'prj_1', folderPath: ['资产', '素材'] } }])
 })
 
 test('image submission reconciliation only permits a confirmed not-accepted refund', async ({ page }) => {

@@ -114,17 +114,27 @@ test('a delayed task filter retains counts, button geometry and existing results
   }
 })
 
-test('rapid task filters accept the latest selection when responses arrive out of order', async ({ page }) => {
+test('rapid task filters cancel the obsolete request and retain the latest selection', async ({ page }) => {
   await mockApi(page)
   const complete = gate()
   const failed = gate()
+  const completeHandled = gate()
   const requested = new Set<string>()
+  const completedResponses: number[] = []
+  page.on('response', response => {
+    if (new URL(response.url()).searchParams.get('status') === '已完成') completedResponses.push(response.status())
+  })
   await page.route('**/api/v1/client/tasks**', async route => {
     const status = new URL(route.request().url()).searchParams.get('status')
     if (status === '已完成') {
       requested.add(status)
       await complete.ready
-      return route.fulfill({ json: list([initialTasks[0]]) })
+      try {
+        await route.fulfill({ json: list([initialTasks[0]]) })
+      } finally {
+        completeHandled.release()
+      }
+      return
     }
     if (status === '失败') {
       requested.add(status)
@@ -138,20 +148,25 @@ test('rapid task filters accept the latest selection when responses arrive out o
     await expect(page.getByText('完成的海岸镜头', { exact: true })).toBeVisible()
     await statusButton(page, '已完成').click()
     await expect.poll(() => requested.has('已完成')).toBe(true)
+    const cancelled = page.waitForEvent('requestfailed', request => new URL(request.url()).searchParams.get('status') === '已完成')
     await statusButton(page, '失败').click()
     await expect.poll(() => requested.has('失败')).toBe(true)
+    const cancelledRequest = await cancelled
+    expect(cancelledRequest.failure()?.errorText).toMatch(/abort|cancel/i)
+    await expect(page.getByRole('region', { name: '任务列表', exact: true })).toHaveAttribute('aria-busy', 'true')
+    expect(await page.locator('.task-tile').first().evaluate(element => !!element.closest('[inert]'))).toBe(true)
     failed.release()
     await expect(page.getByText('完成的海岸镜头', { exact: true })).toHaveCount(0)
     await expect(page.getByText('失败的街景镜头', { exact: true })).toBeVisible()
     await expect(page.getByRole('region', { name: '任务列表', exact: true })).toHaveAttribute('aria-busy', 'false')
-    const lateResponse = page.waitForResponse(response => new URL(response.url()).searchParams.get('status') === '已完成')
     complete.release()
-    await lateResponse
+    await completeHandled.ready
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     await expect(statusButton(page, '失败')).toHaveAttribute('aria-pressed', 'true')
     await expect(page.getByText('完成的海岸镜头', { exact: true })).toHaveCount(0)
     await expect(page.getByText('失败的街景镜头', { exact: true })).toBeVisible()
     await expect(page.locator('.task-tile')).toHaveCount(2)
+    expect(completedResponses).toEqual([])
   } finally {
     complete.release()
     failed.release()

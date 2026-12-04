@@ -79,7 +79,7 @@ test('visual login', async ({ page }) => {
 test('visual creation preferences', async ({ page }) => {
   await mockApi(page)
   await page.goto('/app/create')
-  const preferences = page.getByRole('button', { name: '创作偏好', exact: true })
+  const preferences = page.getByRole('button', { name: '创作偏好', exact: true, includeHidden: true })
   await expect(preferences).toBeEnabled()
   await expect(page.getByRole('combobox', { name: '视频项目', exact: true })).toContainText('我的第一部短片')
   await page.evaluate(() => document.fonts.ready)

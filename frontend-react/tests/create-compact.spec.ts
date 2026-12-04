@@ -146,7 +146,10 @@ test('expanded prompt can be dragged taller and shorter while keeping its text a
 test('inline prompt selection is the insertion point for the toolbar picture reference', async ({ page }) => {
   await mockApi(page)
   await page.goto('/app/create')
+  await expect(page.getByRole('button', { name: '创作偏好', exact: true })).toBeEnabled()
   await page.getByLabel('添加本地参考图', { exact: true }).setInputFiles(picture('reference.png'))
+  await expect(page.getByRole('tab', { name: '多图参考', exact: true })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('button', { name: '管理参考图片', exact: true })).toBeVisible()
   const inline = page.getByLabel('画面描述', { exact: true })
   await inline.fill('开场：替换这里，镜头推进。')
   await inline.evaluate(element => {

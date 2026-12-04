@@ -11,6 +11,7 @@ type Props = {
   images: DraftImage[]
   maxImages: number
   disabled: boolean
+  assetPickerOpen: boolean
   onChange: (index: number, image: DraftImage) => void
   onAssetPick: (index: number) => void
 }
@@ -35,7 +36,7 @@ function MaterialImage({ image, decorative = false, compact = false }: { image: 
   return <img src={src} alt={decorative ? '' : image.name} onError={() => setFailedUrl(src)} />
 }
 
-export function CreationMaterials({ inputType, images, maxImages, disabled, onChange, onAssetPick }: Props) {
+export function CreationMaterials({ inputType, images, maxImages, disabled, assetPickerOpen, onChange, onAssetPick }: Props) {
   const firstLast = inputType === 'first_last'
   const limit = firstLast ? 2 : Math.max(1, maxImages)
   const count = (firstLast ? images.slice(0, 2) : images).filter(Boolean).length
@@ -49,7 +50,6 @@ export function CreationMaterials({ inputType, images, maxImages, disabled, onCh
   const [error, setError] = useState<{ index: number; image: DraftImage; message: string } | null>(null)
   const inputs = useRef(new Map<number, HTMLInputElement>())
   const trigger = useRef<HTMLButtonElement | null>(null)
-  const assetAfterClose = useRef<number | null>(null)
   const previewDialog = useRef<HTMLDivElement>(null)
   const activeIndex = inputIndices.includes(selected) ? selected : inputIndices[0] ?? 0
   const activeImage = images[activeIndex] || null
@@ -88,8 +88,7 @@ export function CreationMaterials({ inputType, images, maxImages, disabled, onCh
 
   function chooseAsset() {
     if (disabled) return
-    assetAfterClose.current = activeIndex
-    setOpen(false)
+    onAssetPick(activeIndex)
   }
 
   function navigate(direction: -1 | 1) {
@@ -127,13 +126,10 @@ export function CreationMaterials({ inputType, images, maxImages, disabled, onCh
       {!open && visibleError && <p role="alert" className="creation-material-error">{visibleError.message}</p>}
     </div>
 
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open && !assetPickerOpen} onOpenChange={setOpen}>
       <DialogContent ref={previewDialog} className="creation-material-preview" onKeyDown={onPreviewKeyDown} onCloseAutoFocus={event => {
         event.preventDefault()
-        const next = assetAfterClose.current
-        assetAfterClose.current = null
-        trigger.current?.focus()
-        if (next !== null && !disabled) onAssetPick(next)
+        if (!assetPickerOpen) trigger.current?.focus()
       }}>
         <DialogHeader><DialogTitle>图片预览</DialogTitle><DialogDescription className="sr-only">{slotLabel(activeIndex)}{activeImage ? '：' + activeImage.name : ''}</DialogDescription></DialogHeader>
         <div className="creation-material-preview-body scroll-surface">

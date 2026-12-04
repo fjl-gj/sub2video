@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { TaskMedia } from "./task-media";
 import { TaskProgress, TaskStatus } from "./task-status";
 import { TaskKindBadge, TaskKindFilters, useTaskKindFilter } from "./task-kind";
@@ -63,7 +64,7 @@ export function TasksPage() {
   const tasks = useQuery({
     queryKey: ["tasks", status, page, keyword, kind, projectId],
     placeholderData: keepPreviousData,
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api.get<TaskList>("/client/tasks", {
         status: status === "全部" ? undefined : status,
         kind: kind === "all" ? undefined : kind,
@@ -71,7 +72,7 @@ export function TasksPage() {
         pageSize: PAGE_SIZE,
         keyword: keyword || undefined,
         projectId: projectId || undefined,
-      }),
+      }, { signal }),
     refetchInterval: (query) =>
       query.state.data?.items.some((task) =>
         ["排队中", "生成中"].includes(task.status),
@@ -155,7 +156,7 @@ export function TasksPage() {
             size="icon"
             aria-label="刷新任务"
             disabled={tasks.isFetching}
-            onClick={() => void tasks.refetch()}
+            onClick={() => void tasks.refetch({ cancelRefetch: false })}
           >
             <RefreshCw className={tasks.isFetching ? "animate-spin" : ""} />
           </Button>
@@ -171,10 +172,10 @@ export function TasksPage() {
             <Skeleton key={item} className="aspect-video w-full" />
           ))}
         </div>
-      ) : tasks.isError ? (
+      ) : tasks.isError && !tasks.data ? (
         <PageError
           error={errorMessage(tasks.error, "任务列表暂时无法读取")}
-          retry={() => void tasks.refetch()}
+          retry={() => void tasks.refetch({ cancelRefetch: false })}
         />
       ) : !items.length ? (
         <EmptyState
@@ -299,7 +300,7 @@ export function TasksPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={page <= 1 || tasks.isFetching || tasks.isPlaceholderData}
+                disabled={page <= 1 || tasks.isPlaceholderData}
                 onClick={() => setPage((value) => value - 1)}
               >
                 上一页
@@ -307,7 +308,7 @@ export function TasksPage() {
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={page >= pages || tasks.isFetching || tasks.isPlaceholderData}
+                disabled={page >= pages || tasks.isPlaceholderData}
                 onClick={() => setPage((value) => value + 1)}
               >
                 下一页
@@ -318,6 +319,12 @@ export function TasksPage() {
       )}
         </div>
       </section>
+      {tasks.isError && tasks.data && (
+        <Alert variant="destructive" className="shrink-0">
+          <AlertTitle>任务更新失败</AlertTitle>
+          <AlertDescription>{errorMessage(tasks.error, "任务列表暂时无法更新")} 仍显示上次获取的结果，可点击刷新重试。</AlertDescription>
+        </Alert>
+      )}
       <Dialog open={!!trashTarget} onOpenChange={(open) => { if (!open && !moveToTrash.isPending) setTrashTarget(null); }}>
         <DialogContent><DialogHeader><DialogTitle>将任务移入回收站？</DialogTitle><DialogDescription>“{trashTarget?.title || trashTarget?.id}”将从任务列表隐藏，可在到期前从资产页的回收站恢复。</DialogDescription></DialogHeader>
           <p className="task-trash-note">已保存到项目的资产不受影响。此操作不退款，财务流水保留。</p>

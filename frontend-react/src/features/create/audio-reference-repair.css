@@ -1,0 +1,11 @@
+.creation-audio-reference-recovery { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-top: .5rem; }
+.creation-audio-reference-recovery > p { flex: 1 1 20rem; color: var(--muted-foreground); font-size: .875rem; }
+.audio-reference-repair-dialog { display: flex; flex-direction: column; width: calc(100% - 2rem); max-width: 56rem; max-height: calc(100dvh - 2rem); min-width: 0; overflow: hidden; }
+.audio-reference-repair-body { display: flex; flex-direction: column; gap: 1rem; min-width: 0; min-height: 0; overflow-y: auto; overflow-wrap: anywhere; }
+.audio-reference-repair-field { display: flex; flex-direction: column; gap: .5rem; min-width: 0; }
+.audio-reference-repair-field > p { color: var(--muted-foreground); font-size: .875rem; }
+.audio-reference-repair-field [data-slot='textarea'] { min-width: 0; min-height: 14rem; resize: vertical; }
+.audio-reference-repair-changes { display: flex; flex-direction: column; gap: .5rem; }
+@media (max-width: 47.99rem) {
+  .audio-reference-repair-dialog [data-slot='dialog-footer'] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}

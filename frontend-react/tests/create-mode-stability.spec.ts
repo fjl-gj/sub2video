@@ -6,15 +6,15 @@ test.use({ reducedMotion: 'no-preference' })
 
 const textOptions: Options = {
   durations: [6, 10], resolutions: ['480p', '768p'], aspectRatios: ['16:9', '1:1'],
-  supportsGeneratedAudio: false, minImages: 0, maxImages: 0, defaultDuration: 6, defaultResolution: '768p',
+  supportsGeneratedAudio: false, minImages: 0, maxImages: 0, maxReferenceAudios: 0, defaultDuration: 6, defaultResolution: '768p',
 }
 const firstOptions: Options = {
   durations: [8], resolutions: ['1080p'], aspectRatios: ['9:16'],
-  supportsGeneratedAudio: false, minImages: 2, maxImages: 2, defaultDuration: 8, defaultResolution: '1080p',
+  supportsGeneratedAudio: false, minImages: 2, maxImages: 2, maxReferenceAudios: 0, defaultDuration: 8, defaultResolution: '1080p',
 }
 const multiOptions: Options = {
   durations: [12], resolutions: ['720p'], aspectRatios: ['1:1'],
-  supportsGeneratedAudio: false, minImages: 1, maxImages: 4, defaultDuration: 12, defaultResolution: '720p',
+  supportsGeneratedAudio: false, minImages: 1, maxImages: 4, maxReferenceAudios: 0, defaultDuration: 12, defaultResolution: '720p',
 }
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64')
 const picture = (name: string) => ({ name, mimeType: 'image/png', buffer: png })
@@ -157,8 +157,8 @@ test('cold mode clicks keep every pointer, pending and settled frame stable whil
     const preferences = page.getByRole('button', { name: '创作偏好', exact: true })
     await expect(preferences).toBeEnabled()
     for (const value of ['10 秒', '480P', '1:1']) await expect(preferences).toContainText(value)
-    await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeDisabled()
-    await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '预估费用', exact: true, includeHidden: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '生成视频', exact: true, includeHidden: true })).toBeDisabled()
     expect(fixture.estimates).toHaveLength(1)
     await page.getByLabel('首帧图片', { exact: true }).setInputFiles(picture('first.png'))
     await page.getByLabel('尾帧图片', { exact: true }).setInputFiles(picture('last.png'))
@@ -240,8 +240,8 @@ test('a failed cold mode keeps the last displayed selection read-only until a su
       await expect(control).toHaveAttribute('aria-disabled', 'true')
       await expect(control).toHaveCSS('opacity', '1')
     }
-    await expect(page.getByRole('button', { name: '预估费用', exact: true })).toBeDisabled()
-    await expect(page.getByRole('button', { name: '生成视频', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '预估费用', exact: true, includeHidden: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '生成视频', exact: true, includeHidden: true })).toBeDisabled()
     expect(fixture.estimates).toEqual([])
     await page.getByRole('button', { name: '收起创作偏好', exact: true }).click()
     fixture.failFirst(false)

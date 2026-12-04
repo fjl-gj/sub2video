@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownToLine,
   ArrowLeft,
   Clapperboard,
+  ChevronRight,
   Folder,
   FolderInput,
   ImageIcon,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errorMessage } from "@/lib/api";
+import { displayTaskTitle } from "@/lib/task-title";
 import { refreshAssetQueries } from "@/lib/asset-invalidation";
 import { EmptyState, PageError, PageHeader } from "@/components/page-shell";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -35,11 +37,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { ProjectList } from "@/features/library/types";
+import type { DirectoryNodes, ProjectList } from "@/features/library/types";
 import { downloadAsset, useAssetBlob } from "@/features/library/asset-media";
 import { TaskProgress, TaskStatus } from "./task-status";
 import { TaskKindBadge } from "./task-kind";
 import { TaskPromptPreview } from "./task-prompt-preview";
+import { useStableMediaSource } from "./task-media-source";
 import type { TaskDetail } from "./types";
 import "./tasks.css";
 
@@ -67,15 +70,16 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
   const queryClient = useQueryClient();
   const [saveOpen, setSaveOpen] = useState(false);
   const [projectId, setProjectId] = useState("");
+  const [saveDirectory, setSaveDirectory] = useState<{ projectId: string; path: string[] } | null>(null);
+  const saveDirectoryRegion = useRef<HTMLDivElement>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const [mediaErrorUrl, setMediaErrorUrl] = useState("");
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
   const [savedLocation, setSavedLocation] = useState("");
   const task = useQuery({
     queryKey: ["task", id],
-    queryFn: () =>
-      api.get<TaskDetail>(`/client/tasks/${encodeURIComponent(id)}`),
+    queryFn: ({ signal }) =>
+      api.get<TaskDetail>(`/client/tasks/${encodeURIComponent(id)}`, undefined, { signal }),
     enabled: !!id,
     refetchInterval: (query) =>
       ["排队中", "生成中"].includes(query.state.data?.status ?? "") ||
@@ -94,20 +98,42 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
   )
     ? projectId
     : projects.data?.currentProjectId || projects.data?.items[0]?.id || "";
+  const savePath = saveDirectory?.projectId === selectedProjectId
+    ? saveDirectory.path
+    : isImage ? ["资产", "素材"] : ["视频", "正片镜头"];
+  const directory = useQuery({
+    queryKey: ["save-task-directory", selectedProjectId, savePath.join("/")],
+    queryFn: () => api.get<DirectoryNodes>(
+      `/client/projects/${encodeURIComponent(selectedProjectId)}/nodes`,
+      { path: savePath.join("/") },
+    ),
+    enabled: saveOpen && !!selectedProjectId && projects.isSuccess,
+    retry: false,
+    staleTime: 0,
+  });
+  const directoryReady = directory.isSuccess && !directory.isFetching &&
+    JSON.stringify(directory.data.path) === JSON.stringify(savePath);
+  function browseSaveDirectory(path: string[]) {
+    saveDirectoryRegion.current?.focus();
+    setSaveDirectory({ projectId: selectedProjectId, path });
+  }
 
   const save = useMutation({
-    mutationFn: () =>
+    mutationFn: (destination: { projectId: string; folderPath: string[] }) =>
       api.post<{ path: string[] }>(
         `/client/tasks/${encodeURIComponent(id)}/save-to-project`,
-        { projectId: selectedProjectId },
+        destination,
       ),
-    onSuccess: async (result) => {
-      setSavedLocation(assetLocation(selectedProjectId, result.path));
+    onSuccess: async (result, destination) => {
+      setSavedLocation(assetLocation(destination.projectId, result.path));
       setSaveOpen(false);
       toast.success("已保存到资产");
-      await refreshAssetQueries(queryClient, selectedProjectId, id);
+      await refreshAssetQueries(queryClient, destination.projectId, id);
     },
   });
+
+  const canSave = !!selectedProjectId && projects.isSuccess && !projects.isFetching &&
+    directoryReady && savePath.length > 0 && !save.isPending;
 
   const cancel = useMutation({
     mutationFn: () =>
@@ -163,6 +189,8 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
   }
 
   const data = task.data;
+  const displayTitle = data ? displayTaskTitle(data) : "任务详情";
+  const media = useStableMediaSource(data?.downloadUrl, id);
   const savedHref =
     savedLocation ||
     (data?.savedDestination
@@ -185,11 +213,11 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
         </Link>
       </Button>
       <PageHeader
-        title={data?.title || "任务详情"}
+        title={displayTitle}
         actions={
           <Button
             variant="outline"
-            onClick={() => void task.refetch()}
+            onClick={() => void task.refetch({ cancelRefetch: false })}
             disabled={task.isFetching}
           >
             <RefreshCw className={task.isFetching ? "animate-spin" : ""} />
@@ -197,35 +225,21 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
           </Button>
         }
       />
+      {task.isError && data && <Alert variant="destructive"><AlertTitle>任务状态更新失败</AlertTitle><AlertDescription>{errorMessage(task.error, "任务状态暂时无法更新")} 仍显示上次获取的状态，可点击刷新重试。</AlertDescription></Alert>}
       {task.isPending ? (
         <Skeleton className="h-96 w-full" />
-      ) : task.isError ? (
+      ) : task.isError && !data ? (
         <PageError
           error={errorMessage(task.error, "任务详情暂时无法读取")}
-          retry={() => void task.refetch()}
+          retry={() => void task.refetch({ cancelRefetch: false })}
         />
       ) : data ? (
         <>
-          <div className="flex flex-wrap items-center gap-3">
-            <TaskKindBadge kind={data.kind} />
-            <TaskStatus
-              status={data.status}
-              reviewRequired={data.reviewRequired}
-            />
-            {data.refundAmount > 0 && (
-              <span className="text-sm text-muted-foreground">
-                已退款 ¥{data.refundAmount.toFixed(2)}
-                {data.refundedAt
-                  ? ` · ${new Date(data.refundedAt).toLocaleString("zh-CN")}`
-                  : ""}
-              </span>
-            )}
-          </div>
           {data.reviewRequired && (
             <Alert>
-              <AlertTitle>提交结果正在核对</AlertTitle>
+              <AlertTitle>任务正在核对</AlertTitle>
               <AlertDescription>
-                目前无法确认生成是否受理，请保留此任务编号，等待管理员核对。不要重复提交相同任务。
+                任务需要进一步核对，请保留此任务编号，等待管理员核对后继续查询、交付或退款。不要重复提交相同任务。
               </AlertDescription>
             </Alert>
           )}
@@ -239,17 +253,30 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
           )}
 
           <div className="task-detail-layout">
-            <section className="space-y-4" aria-label="生成结果">
+            <section className="task-detail-main" aria-label="生成结果">
+              <div className="task-detail-result-heading">
+                <h2>生成结果</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <TaskKindBadge kind={data.kind} />
+                  <TaskStatus status={data.status} reviewRequired={data.reviewRequired} />
+                  {data.refundAmount > 0 && (
+                    <span className="text-sm text-muted-foreground">
+                      已退款 ¥{data.refundAmount.toFixed(2)}
+                      {data.refundedAt ? ` · ${new Date(data.refundedAt).toLocaleString("zh-CN")}` : ""}
+                    </span>
+                  )}
+                </div>
+              </div>
               <div
                 data-kind={data.kind || "video"}
                 className={
-                  ready && mediaErrorUrl !== data.downloadUrl
+                  ready && !media.failed
                     ? "task-viewer task-player"
                     : "task-viewer task-viewer-message"
                 }
               >
                 {ready ? (
-                  isImage ? <ImageTaskPreview url={data.results?.[0]?.url || data.downloadUrl} title={data.title} /> : mediaErrorUrl === data.downloadUrl ? (
+                  isImage ? <ImageTaskPreview url={data.results?.[0]?.url || data.downloadUrl} title={displayTitle} /> : media.failed ? (
                     <EmptyState
                       variant="plain"
                       icon={Clapperboard}
@@ -258,13 +285,12 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
                     />
                   ) : (
                     <video
-                      key={data.downloadUrl}
-                      src={data.downloadUrl}
+                      src={media.source}
                       controls
                       playsInline
                       preload="metadata"
                       className="size-full object-contain"
-                      onError={() => setMediaErrorUrl(data.downloadUrl)}
+                      onError={media.onError}
                     />
                   )
                 ) : (
@@ -316,6 +342,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
                   disabled={!ready}
                   onClick={() => {
                     save.reset();
+                    setSaveDirectory(null);
                     setSaveOpen(true);
                   }}
                 >
@@ -407,7 +434,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
           <DialogHeader>
             <DialogTitle>保存到资产</DialogTitle>
             <DialogDescription>
-              {isImage ? "图片会保存到所选项目的图片资产目录。" : "成片会保存到所选项目的“视频 / 正片镜头”目录。"}
+              选择项目和已有文件夹。保存后可在资产中查看。
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3 py-3">
@@ -420,7 +447,7 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
             ) : (
               <Select
                 value={selectedProjectId}
-                onValueChange={setProjectId}
+                onValueChange={(value) => { setProjectId(value); setSaveDirectory(null); }}
                 disabled={projects.isPending || save.isPending}
               >
                 <SelectTrigger id="save-project">
@@ -453,6 +480,40 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
                   。
                 </p>
               )}
+            {selectedProjectId && projects.isSuccess && (
+              <div className="space-y-3">
+                <Label>目标目录</Label>
+                <nav aria-label="保存目录路径" className="flex flex-wrap items-center gap-1">
+                  <Button type="button" variant="ghost" size="sm" disabled={save.isPending} aria-current={!savePath.length ? "page" : undefined} onClick={() => browseSaveDirectory([])}>
+                    项目根目录
+                  </Button>
+                  {savePath.map((name, index) => (
+                    <span key={JSON.stringify(savePath.slice(0, index + 1))} className="flex min-w-0 items-center gap-1">
+                      <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+                      <Button type="button" variant="ghost" size="sm" className="max-w-full truncate" disabled={save.isPending} aria-current={index === savePath.length - 1 ? "page" : undefined} title={name} onClick={() => browseSaveDirectory(savePath.slice(0, index + 1))}>
+                        {name}
+                      </Button>
+                    </span>
+                  ))}
+                </nav>
+                <div ref={saveDirectoryRegion} role="region" aria-label="保存目录内容" aria-busy={directory.isFetching} tabIndex={0} className="scroll-surface grid max-h-48 gap-2 overflow-y-auto">
+                  {directory.isError ? (
+                    <PageError error={errorMessage(directory.error, "目录暂时无法读取")} retry={() => void directory.refetch()} />
+                  ) : directory.isFetching ? (
+                    <p role="status" className="text-sm text-muted-foreground">正在读取目录…</p>
+                  ) : directoryReady && directory.data.folders.length ? (
+                    [...directory.data.folders].sort((first, second) => first.name.localeCompare(second.name, "zh-CN")).map(folder => (
+                      <Button type="button" key={folder.name} variant="outline" className="justify-start" disabled={save.isPending} aria-label={`进入文件夹 ${folder.name}`} title={folder.name} onClick={() => browseSaveDirectory([...savePath, folder.name])}>
+                        <Folder aria-hidden="true" /><span className="truncate">{folder.name}</span>
+                      </Button>
+                    ))
+                  ) : directoryReady && savePath.length > 0 ? (
+                    <p className="text-sm text-muted-foreground">当前文件夹没有子目录，可直接保存到这里。</p>
+                  ) : null}
+                </div>
+                {!savePath.length && <p className="text-sm text-muted-foreground">请选择一个文件夹。</p>}
+              </div>
+            )}
             {save.isError && (
               <p className="text-sm text-destructive" role="alert">
                 {errorMessage(save.error, "保存失败，请重试")}
@@ -469,9 +530,9 @@ export function TaskDetailPage({ taskId }: { taskId?: string }) {
             </Button>
             <Button
               disabled={
-                !selectedProjectId || save.isPending || projects.isError
+                !canSave
               }
-              onClick={() => save.mutate()}
+              onClick={() => { if (canSave) save.mutate({ projectId: selectedProjectId, folderPath: [...savePath] }); }}
             >
               {save.isPending && <Loader2 className="animate-spin" />}{isImage ? "保存图片" : "保存成片"}
             </Button>

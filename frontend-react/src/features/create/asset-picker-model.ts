@@ -16,7 +16,7 @@ export function commonFolder(items: PickerAsset[]) {
   }
   return prefix
 }
-export function folderContents(items: PickerAsset[], path: string[], search: string) {
+export function folderContents<T extends PickerAsset>(items: T[], path: string[], search: string) {
   const scoped = items.filter(item => withinFolder(item.folderPath || [], path))
   const keyword = search.trim().toLowerCase()
   if (keyword) return { count: scoped.length, folders: [] as PickerFolder[], files: scoped.filter(item => [item.name, item.id, item.sourceTask || ''].some(value => value.toLowerCase().includes(keyword))) }

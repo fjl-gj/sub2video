@@ -28,6 +28,7 @@ export type AdminCustomer = {
 }
 
 export type AdminTask = {
+  reviewRequired?: boolean
   kind?: 'video' | 'image'
   imageParams?: { modelId: string; modelCode: string; size: string; quality: string; count: number }
   results?: { id: string; url: string; downloadUrl?: string; mimeType: string; width?: number; height?: number }[]
@@ -74,12 +75,71 @@ export type AdminTaskDetail = AdminTask & {
   costPerSec: number
   createdAt: string
   updatedAt: string
+  upstreamWorkflowId?: string
+  executionType?: string
+  executionSnapshot?: { name?: string; workflowCode?: string; apiModelCode?: string }
+  costSnapshot?: { estimatedTotal?: number; costPerSecond?: number; currency?: string; version?: string }
+  retailSnapshot?: { total?: number; pricePerSecond?: number; version?: string }
+  pollAttempts?: number
+  nextPollAt?: string | null
+  executionDeadline?: string | null
+  providerEvents?: AdminProviderEvent[]
+  recoveryActions?: Array<'continue' | 'retry_delivery' | 'refund_accepted'>
+  recoveryVersion?: string
+  refundAmount?: number
+  orderStatus?: string
+}
+
+export type AdminProviderEvent = {
+  eventType: string
+  providerRequestId: string
+  upstreamStatus: string
+  elapsedMs: number
+  createdAt: string
+  detail?: { reason?: string; evidence?: string; action?: string; progress?: number }
+}
+
+export type AdminTransaction = {
+  id: string
+  type: string
+  typeCode: string
+  amount: number
+  balanceAfter: number
+  description: string
+  refType: string
+  refId: string
+  taskId: string
+  createdAt: string
+}
+
+export type AdminTransactions = AdminPage<AdminTransaction> & { customerId: string; balance: number }
+
+export type AdminRedeemCode = {
+  id: string
+  maskedCode: string
+  label: string
+  amount: number
+  maxUses: number | null
+  usedCount: number
+  status: 'active' | 'revoked' | 'expired' | 'exhausted'
+  createdAt: string
+  expiresAt: string | null
+  revokedAt: string | null
+}
+
+export type AdminRedeemUse = {
+  id: string
+  userId: string
+  email: string
+  displayName: string
+  amount: number
+  createdAt: string
 }
 
 export type AdminCarrier = { id: string; code: string; name: string; description?: string; enabled: boolean }
 export type AdminModel = { id: string; carrierId: string; code: string; name: string; description?: string; enabled: boolean }
 export type AdminMode = { id: string; code: string; name: string; description: string; status: 'published' | 'disabled'; sortOrder: number }
-export type AdminPolicy = { modelId: string; modelName: string; workflowId: string; workflowName: string; enabled: boolean; recommendationRank: number; displayBadge: string; defaultDuration: number; defaultResolution: string }
+export type AdminPolicy = { modelId: string; modelName: string; workflowId: string; workflowName: string; enabled: boolean; recommendationRank: number; displayBadge: string; defaultDuration: number; defaultResolution: string; preferredExecutionId?: string | null; revision?: number }
 export type AdminOffering = {
   id: string; executionId?: string; supplierId: string; supplierName: string; modelId: string; modelName: string; carrierName: string; modeId: string; modeName: string; name: string
   executionType: 'workflow' | 'api'; apiModelCode: string; apiVersion: string; workflowCode: string; upstreamWorkflowId: string; adapterCode: string
