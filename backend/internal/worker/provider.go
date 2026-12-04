@@ -103,19 +103,22 @@ func (r *Runner) processTask(ctx context.Context, t *store.ProviderTask) {
 		}
 		t.ClaimToken = claimToken
 		if t.ExecutionDeadline != nil && time.Now().After(*t.ExecutionDeadline) {
-			reason := "供应商执行超时"
-			if t.UpstreamStatus == "WAITING_STORAGE" {
-				reason = "对象存储交付等待超时"
+			// Make one final read of the accepted request. Completion and a
+			// verified supplier failure follow their normal delivery/refund paths.
+			if err := r.poll(pollCtx, t); err != nil {
+				log.Printf("final poll %s: %v", t.PublicID, err)
 			}
-			if err := r.Store.FailTaskUpstreamWithToken(ctx, t.ID, reason, claimToken); err != nil {
-				log.Printf("timeout %s: %v", t.PublicID, err)
+			finalCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer stop()
+			if err := r.Store.HoldTaskForExecutionReview(finalCtx, t.ID, claimToken); err != nil {
+				log.Printf("hold overdue task %s: %v", t.PublicID, err)
 			}
 			return
 		}
 		if err := r.poll(pollCtx, t); err != nil {
 			log.Printf("poll %s: %v", t.PublicID, err)
 			// Transient poll failures release the lease and back off. The
-			// deadline check above turns a long-running task into a refund.
+			// deadline check above makes a final query and then requests review.
 			backoff := time.Duration(1<<minInt(t.PollAttempts, 5)) * time.Second
 			if retryErr := r.Store.RecordProviderPollFailureWithToken(ctx, t.ID, err.Error(), backoff, claimToken); retryErr != nil {
 				log.Printf("record poll failure %s: %v", t.PublicID, retryErr)
@@ -349,6 +352,9 @@ func inlineReferenceFields(t *store.ProviderTask) ([]providerReference, error) {
 		return nil, errors.New("工作流尚未验证内联参考素材")
 	}
 	meta := t.SourceMeta
+	if err := store.ValidateReferenceAudioShape(meta); err != nil {
+		return nil, err
+	}
 	if meta.VisualEmpty() && t.SourceRef != "" {
 		kind := t.SourceType
 		if kind == "" {
@@ -379,18 +385,24 @@ func inlineReferenceFields(t *store.ProviderTask) ([]providerReference, error) {
 			fields = append(fields, providerReference{fmt.Sprintf("ref_image_%d", i), "image", item})
 		}
 	}
-	if meta.Audio != nil {
+	if meta.HasReferenceAudio() {
 		if workflow == "minimax_h3_lightx2v" {
 			return nil, errors.New("首尾帧工作流不支持参考音频")
 		}
-		field := "ref_audio_0"
-		if configured, ok := t.ParameterMapping["audioField"].(string); ok && configured != "" {
-			field = configured
+		for i, audio := range meta.ReferenceAudios() {
+			field := fmt.Sprintf("ref_audio_%d", i)
+			// Preserve the frozen custom mapping of historical one-file tasks.
+			// Canonical ordered audio lists always use the verified 0..2 fields.
+			if meta.Audio != nil {
+				if configured, ok := t.ParameterMapping["audioField"].(string); ok && configured != "" {
+					field = configured
+				}
+				if workflow == "minimax_h3_zm_u30" && field != "ref_audio_0" {
+					return nil, errors.New("U30 参考音频映射必须为 ref_audio_0")
+				}
+			}
+			fields = append(fields, providerReference{field, "audio", audio})
 		}
-		if workflow == "minimax_h3_zm_u30" && field != "ref_audio_0" {
-			return nil, errors.New("U30 参考音频映射必须为 ref_audio_0")
-		}
-		fields = append(fields, providerReference{field, "audio", *meta.Audio})
 	}
 	return fields, nil
 }
@@ -403,7 +415,7 @@ func (r *Runner) attachInlineReferences(ctx context.Context, t *store.ProviderTa
 		return err
 	}
 	objects := r.objectStore(ctx)
-	remaining := int64(50 << 20)
+	remaining := store.MaxReferenceMediaBytes
 	for _, ref := range fields {
 		path, contentType, remote, err := r.Store.ResolveLocalImage(ctx, t.UserID, ref.source)
 		if err != nil {
@@ -416,7 +428,7 @@ func (r *Runner) attachInlineReferences(ctx context.Context, t *store.ProviderTa
 		remaining -= size
 		body[ref.field] = dataURL
 	}
-	if t.SourceMeta.Audio != nil && providerWorkflowCode(t) != "minimax_h3_zm_u30" {
+	if t.SourceMeta.HasReferenceAudio() && providerWorkflowCode(t) != "minimax_h3_zm_u30" {
 		if field, ok := t.ParameterMapping["audioDurationField"].(string); ok && field != "" {
 			body[field] = t.DurationSec
 		}
@@ -495,6 +507,9 @@ func inlineProviderReference(ctx context.Context, objects blob.Store, path, cont
 }
 
 func (r *Runner) attachReferenceAudio(ctx context.Context, t *store.ProviderTask, body map[string]any) error {
+	if len(t.SourceMeta.Audios) > 0 {
+		return errors.New("当前工作流不支持多参考音频")
+	}
 	if t.SourceMeta.Audio == nil {
 		return nil
 	}

@@ -19,7 +19,7 @@ func TestFolderPathsRejectAmbiguousOrUnsafeSegments(t *testing.T) {
 
 func TestRedeemCodeIssueRequiresBoundedCreditAndExpiry(t *testing.T) {
 	now := time.Now()
-	valid := RedeemCodeIssue{Amount: 0.05, MaxUses: 1, ExpiresAt: now.Add(time.Hour), Label: "QA"}
+	valid := RedeemCodeIssue{RequestID: "validation-issue", ExpectedRevision: "0", Amount: 0.05, MaxUses: 1, ExpiresAt: now.Add(time.Hour), Label: "QA"}
 	if err := valid.Validate(now); err != nil {
 		t.Fatal(err)
 	}

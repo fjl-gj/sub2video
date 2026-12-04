@@ -26,6 +26,10 @@ func ledgerTypeCN(t string) string {
 		return "任务退款"
 	case "redeem":
 		return "兑换到账"
+	case "invite_credit":
+		return "邀请体验额度"
+	case "registration_credit":
+		return "注册初始额度"
 	case "recharge":
 		return "充值到账"
 	case "ticket_refund":
@@ -103,11 +107,23 @@ FROM recharge_products WHERE enabled = TRUE ORDER BY sort_order`)
 	return items, rows.Err()
 }
 
-func (s *Store) Redeem(ctx context.Context, userID int64, code string) (amount, balance float64, err error) {
+type RedeemResult struct {
+	Amount          float64
+	Balance         float64
+	LedgerID        string
+	AlreadyRedeemed bool
+}
+
+var (
+	ErrRedeemUnavailable  = errors.New("兑换码无效、已过期或已停用")
+	ErrRedeemLimitReached = errors.New("兑换码已达使用上限")
+)
+
+func (s *Store) Redeem(ctx context.Context, userID int64, code string) (*RedeemResult, error) {
 	normalized := strings.ToUpper(strings.TrimSpace(code))
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
 
@@ -115,49 +131,64 @@ func (s *Store) Redeem(ctx context.Context, userID int64, code string) (amount, 
 	var label string
 	var maxUses *int
 	var usedCount int
+	var unavailable bool
+	result := &RedeemResult{}
 	err = tx.QueryRow(ctx, `
-SELECT id, amount::float8, label, max_uses, used_count FROM redeem_codes
-WHERE code = $1 AND (expires_at IS NULL OR expires_at > NOW()) FOR UPDATE`, normalized).Scan(&codeID, &amount, &label, &maxUses, &usedCount)
+SELECT id, amount::float8, label, max_uses, used_count,
+revoked_at IS NOT NULL OR (expires_at IS NOT NULL AND expires_at <= NOW()) FROM redeem_codes
+WHERE code = $1 FOR UPDATE`, normalized).Scan(&codeID, &result.Amount, &label, &maxUses, &usedCount, &unavailable)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return 0, 0, errors.New("兑换码无效或已过期")
+		return nil, ErrRedeemUnavailable
 	}
 	if err != nil {
-		return 0, 0, err
-	}
-	if maxUses != nil && usedCount >= *maxUses {
-		return 0, 0, errors.New("兑换码已达使用上限")
+		return nil, err
 	}
 
 	var used int
 	if err = tx.QueryRow(ctx, `SELECT COUNT(*) FROM redeem_code_uses WHERE code_id = $1 AND user_id = $2`, codeID, userID).Scan(&used); err != nil {
 		// Fail closed: an unreadable usage record must never look like "unused".
-		return 0, 0, err
+		return nil, err
 	}
 	if used > 0 {
-		return 0, 0, errors.New("该兑换码已经使用过")
+		// A lost response must remain recoverable after the code expires, is
+		// revoked or reaches its usage limit. The receipt comes from the user's
+		// original ledger entry, never the code's mutable face value.
+		if err = tx.QueryRow(ctx, `SELECT l.public_id,l.amount::float8,w.balance::float8
+FROM wallet_ledger l JOIN wallets w ON w.user_id=l.user_id
+WHERE l.user_id=$1 AND l.type='redeem' AND l.ref_type='redeem_code' AND l.ref_id=$2`, userID, normalized).Scan(&result.LedgerID, &result.Amount, &result.Balance); err != nil {
+			return nil, err
+		}
+		result.AlreadyRedeemed = true
+		return result, tx.Commit(ctx)
+	}
+	if unavailable {
+		return nil, ErrRedeemUnavailable
+	}
+	if maxUses != nil && usedCount >= *maxUses {
+		return nil, ErrRedeemLimitReached
 	}
 
 	if _, err = tx.Exec(ctx, `INSERT INTO redeem_code_uses (code_id, user_id) VALUES ($1, $2)`, codeID, userID); err != nil {
-		return 0, 0, err
+		return nil, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE redeem_codes SET used_count = used_count + 1 WHERE id = $1`, codeID); err != nil {
-		return 0, 0, err
+		return nil, err
 	}
-	if _, err = tx.Exec(ctx, `UPDATE wallets SET balance = balance + $1, version = version + 1, updated_at = NOW() WHERE user_id = $2`, amount, userID); err != nil {
-		return 0, 0, err
+	if _, err = tx.Exec(ctx, `UPDATE wallets SET balance = balance + $1, version = version + 1, updated_at = NOW() WHERE user_id = $2`, result.Amount, userID); err != nil {
+		return nil, err
 	}
-	if err = tx.QueryRow(ctx, `SELECT balance::float8 FROM wallets WHERE user_id = $1`, userID).Scan(&balance); err != nil {
-		return 0, 0, err
+	if err = tx.QueryRow(ctx, `SELECT balance::float8 FROM wallets WHERE user_id = $1`, userID).Scan(&result.Balance); err != nil {
+		return nil, err
 	}
-	ledgerID := NewLedgerID()
+	result.LedgerID = NewLedgerID()
 	if _, err = tx.Exec(ctx, `
 INSERT INTO wallet_ledger (public_id, user_id, type, amount, balance_after, ref_type, ref_id, description)
 VALUES ($1, $2, 'redeem', $3, $4, 'redeem_code', $5, $6)`,
-		ledgerID, userID, amount, balance, normalized, fmt.Sprintf("%s · %s", normalized, label)); err != nil {
-		return 0, 0, err
+		result.LedgerID, userID, result.Amount, result.Balance, normalized, fmt.Sprintf("%s · %s", normalized, label)); err != nil {
+		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
-		return 0, 0, err
+		return nil, err
 	}
-	return amount, balance, nil
+	return result, nil
 }

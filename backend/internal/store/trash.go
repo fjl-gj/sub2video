@@ -529,7 +529,7 @@ func (s *Store) purgeProjectContent(ctx context.Context, userID int64, id string
 	if _, err = tx.Exec(ctx, `DELETE FROM project_canvases WHERE project_id=$1`, internal); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE projects SET purged_at=NOW(),name='已删除项目',description='',folders_json='{}'::jsonb,director_board='[]'::jsonb,purge_objects=$3::jsonb WHERE user_id=$1 AND public_id=$2`, userID, id, string(pending))
+	_, err = tx.Exec(ctx, `UPDATE projects SET purged_at=NOW(),name='已删除项目',description='',folders_json='{}'::jsonb,director_board='[]'::jsonb,role_bindings='[]'::jsonb,role_bindings_revision=role_bindings_revision+1,purge_objects=$3::jsonb WHERE user_id=$1 AND public_id=$2`, userID, id, string(pending))
 	if err != nil {
 		return err
 	}

@@ -7,25 +7,32 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sbu2video/backend/internal/config"
+	"github.com/sbu2video/backend/internal/mail"
 	"github.com/sbu2video/backend/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
 
 var (
-	ErrInvalidCredentials = errors.New("invalid credentials")
-	ErrEmailExists        = errors.New("email already exists")
-	ErrUserInactive       = errors.New("user inactive")
-	ErrTokenExpired       = errors.New("token expired")
-	ErrTokenInvalid       = errors.New("token invalid")
-	ErrRefreshInvalid     = errors.New("refresh token invalid")
-	ErrVerifyRequired     = errors.New("verification code required")
-	ErrRegistrationClosed = errors.New("registration closed")
+	ErrInvalidCredentials             = errors.New("invalid credentials")
+	ErrEmailExists                    = errors.New("email already exists")
+	ErrUserInactive                   = errors.New("user inactive")
+	ErrTokenExpired                   = errors.New("token expired")
+	ErrTokenInvalid                   = errors.New("token invalid")
+	ErrRefreshInvalid                 = errors.New("refresh token invalid")
+	ErrVerifyRequired                 = errors.New("verification code required")
+	ErrVerifyDisabled                 = errors.New("email verification disabled")
+	ErrRegistrationClosed             = errors.New("registration closed")
+	ErrRegistrationUnavailable        = errors.New("registration temporarily unavailable")
+	ErrRegistrationSessionUnavailable = errors.New("registration completed but session unavailable")
+	ErrRegistrationInput              = errors.New("invalid registration input")
+	ErrPasswordInput                  = errors.New("密码至少 8 个字符，UTF-8 编码长度最多 72 字节")
 )
 
 type Service struct {
@@ -39,7 +46,7 @@ type Mailer interface {
 	SendVerifyCode(ctx context.Context, email, siteName string) error
 	VerifyCode(ctx context.Context, email, code string) error
 	SendPasswordReset(ctx context.Context, email, siteName, resetBaseURL string) error
-	ConsumeResetToken(ctx context.Context, email, token string) error
+	VerifyResetToken(ctx context.Context, email, token string, tokenVersion int) error
 	Configured(ctx context.Context) bool
 }
 
@@ -71,21 +78,29 @@ func (s *Service) CheckPassword(hash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
-func (s *Service) Register(ctx context.Context, email, password, displayName, verifyCode string) (*TokenPair, *store.User, error) {
+func (s *Service) Register(ctx context.Context, email, password, displayName, verifyCode string, invitation ...string) (*TokenPair, *store.User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
-	if email == "" || len(password) < 8 {
-		return nil, nil, fmt.Errorf("invalid email or password")
+	displayName = strings.TrimSpace(displayName)
+	if displayName == "" {
+		displayName = strings.Split(email, "@")[0]
 	}
-	if !s.store.SettingBool(ctx, "registration_enabled", true) {
-		return nil, nil, ErrRegistrationClosed
+	if email == "" || len(email) > 254 || len(password) < 8 || len(password) > 72 || len(invitation) > 1 || utf8.RuneCountInString(displayName) > 64 {
+		return nil, nil, ErrRegistrationInput
 	}
-	verifyEnabled := s.store.SettingBool(ctx, "email_verify_enabled", false)
+	inviteCode := ""
+	if len(invitation) == 1 {
+		inviteCode = strings.TrimSpace(invitation[0])
+	}
+	verifyEnabled, err := s.registrationGate(ctx, email, inviteCode)
+	if err != nil {
+		return nil, nil, err
+	}
 	if verifyEnabled {
 		if strings.TrimSpace(verifyCode) == "" {
 			return nil, nil, ErrVerifyRequired
 		}
 		if s.Mail == nil {
-			return nil, nil, fmt.Errorf("mail service unavailable")
+			return nil, nil, ErrRegistrationUnavailable
 		}
 		if err := s.Mail.VerifyCode(ctx, email, verifyCode); err != nil {
 			return nil, nil, err
@@ -93,7 +108,7 @@ func (s *Service) Register(ctx context.Context, email, password, displayName, ve
 	}
 	exists, err := s.store.EmailExists(ctx, email)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("%w: email check", ErrRegistrationUnavailable)
 	}
 	if exists {
 		return nil, nil, ErrEmailExists
@@ -102,45 +117,105 @@ func (s *Service) Register(ctx context.Context, email, password, displayName, ve
 	if err != nil {
 		return nil, nil, err
 	}
-	if displayName == "" {
-		displayName = strings.Split(email, "@")[0]
-	}
-	initBal := 0.0
-	if v, _ := s.store.GetSetting(ctx, "initial_balance"); v != "" {
-		if f, err2 := strconv.ParseFloat(v, 64); err2 == nil && f >= 0 {
-			initBal = f
+	user, err := s.store.RegisterWithInvitation(ctx, email, hash, displayName, displayName+"工作室", inviteCode, verifyEnabled)
+	if err != nil {
+		var duplicate *pgconn.PgError
+		switch {
+		case errors.Is(err, store.ErrInviteEmailExists), errors.As(err, &duplicate) && duplicate.Code == "23505" && duplicate.ConstraintName == "uk_users_email_active":
+			return nil, nil, ErrEmailExists
+		case errors.Is(err, store.ErrInviteRegistrationClosed):
+			return nil, nil, ErrRegistrationClosed
+		case invitationDomainError(err):
+			return nil, nil, err
+		default:
+			return nil, nil, fmt.Errorf("%w: account transaction", ErrRegistrationUnavailable)
 		}
 	}
-	user, err := s.store.CreateUserWithWallet(ctx, email, hash, displayName, displayName+"工作室", initBal)
-	if err != nil {
-		return nil, nil, err
-	}
-	if verifyEnabled {
-		_ = s.store.MarkEmailVerified(ctx, user.ID)
-	}
 	pair, err := s.issuePair(ctx, user)
+	if err != nil {
+		// The account/invitation transaction has already committed. A caller
+		// should recover by logging in, never by consuming the invitation again.
+		return nil, user, ErrRegistrationSessionUnavailable
+	}
 	return pair, user, err
 }
 
-func (s *Service) SendVerifyCode(ctx context.Context, email string) error {
+func (s *Service) SendVerifyCode(ctx context.Context, email string, invitation ...string) error {
 	email = strings.ToLower(strings.TrimSpace(email))
-	if email == "" {
+	if email == "" || len(invitation) > 1 {
 		return fmt.Errorf("email required")
 	}
-	if !s.store.SettingBool(ctx, "registration_enabled", true) {
-		return ErrRegistrationClosed
+	inviteCode := ""
+	if len(invitation) == 1 {
+		inviteCode = strings.TrimSpace(invitation[0])
 	}
-	if s.Mail == nil {
-		return fmt.Errorf("mail service unavailable")
+	verifyEnabled, err := s.registrationGate(ctx, email, inviteCode)
+	if err != nil {
+		return err
+	}
+	if !verifyEnabled {
+		return ErrVerifyDisabled
+	}
+	if s.Mail == nil || !s.Mail.Configured(ctx) {
+		return mail.ErrEmailNotConfigured
 	}
 	exists, err := s.store.EmailExists(ctx, email)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: email check", ErrRegistrationUnavailable)
 	}
 	if exists {
 		return ErrEmailExists
 	}
 	return s.Mail.SendVerifyCode(ctx, email, "Sub2Video")
+}
+
+func invitationDomainError(err error) bool {
+	return errors.Is(err, store.ErrInviteInput) || errors.Is(err, store.ErrInviteForbidden) ||
+		errors.Is(err, store.ErrInviteInvalid) || errors.Is(err, store.ErrInviteRequired) ||
+		errors.Is(err, store.ErrInviteLimit) || errors.Is(err, store.ErrInviteDisabled)
+}
+
+// Registration policy is read with errors preserved. A settings/database fault
+// must never silently turn invite-only registration into open registration.
+func (s *Service) registrationGate(ctx context.Context, email, inviteCode string) (bool, error) {
+	settings, err := s.store.GetSettings(ctx, []string{"registration_enabled", "email_verify_enabled"})
+	if err != nil {
+		return false, fmt.Errorf("%w: settings", ErrRegistrationUnavailable)
+	}
+	registration, err := registrationBool(settings["registration_enabled"], true)
+	if err != nil {
+		return false, err
+	}
+	if !registration {
+		return false, ErrRegistrationClosed
+	}
+	verify, err := registrationBool(settings["email_verify_enabled"], false)
+	if err != nil {
+		return false, err
+	}
+	if err := s.store.ValidateRegistrationInvitation(ctx, email, inviteCode); err != nil {
+		if errors.Is(err, store.ErrInviteRegistrationClosed) {
+			return false, ErrRegistrationClosed
+		}
+		if invitationDomainError(err) {
+			return false, err
+		}
+		return false, fmt.Errorf("%w: invitation policy", ErrRegistrationUnavailable)
+	}
+	return verify, nil
+}
+
+func registrationBool(value string, fallback bool) (bool, error) {
+	switch value {
+	case "":
+		return fallback, nil
+	case "true", "1":
+		return true, nil
+	case "false", "0":
+		return false, nil
+	default:
+		return false, ErrRegistrationUnavailable
+	}
 }
 
 func (s *Service) ForgotPassword(ctx context.Context, email string) error {
@@ -165,24 +240,33 @@ func (s *Service) ForgotPassword(ctx context.Context, email string) error {
 
 func (s *Service) ResetPassword(ctx context.Context, email, token, newPassword string) error {
 	email = strings.ToLower(strings.TrimSpace(email))
-	if len(newPassword) < 8 {
-		return fmt.Errorf("password too short")
+	if utf8.RuneCountInString(newPassword) < 8 || len(newPassword) > 72 {
+		return ErrPasswordInput
 	}
 	if s.Mail == nil {
 		return fmt.Errorf("mail service unavailable")
 	}
-	if err := s.Mail.ConsumeResetToken(ctx, email, token); err != nil {
-		return err
-	}
 	user, err := s.store.GetUserByEmail(ctx, email)
 	if err != nil {
-		return ErrInvalidCredentials
+		if errors.Is(err, store.ErrNotFound) {
+			return mail.ErrInvalidResetToken
+		}
+		return err
+	}
+	if err := s.Mail.VerifyResetToken(ctx, email, token, user.TokenVersion); err != nil {
+		return err
 	}
 	hash, err := s.HashPassword(newPassword)
 	if err != nil {
 		return err
 	}
-	return s.store.UpdatePasswordHash(ctx, user.ID, hash)
+	// The password and session version change together. Failed transactions
+	// retain a usable link, while concurrent uses can commit only once.
+	err = s.store.UpdatePasswordHashForVersion(ctx, user.ID, hash, user.TokenVersion)
+	if errors.Is(err, store.ErrAuthStateChanged) {
+		return mail.ErrInvalidResetToken
+	}
+	return err
 }
 
 func (s *Service) Login(ctx context.Context, email, password string) (*TokenPair, *store.User, error) {

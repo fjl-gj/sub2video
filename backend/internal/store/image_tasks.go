@@ -386,7 +386,9 @@ func (s *Store) CompleteImageTask(ctx context.Context, t *ImageTask, results []I
 	if len(usage) == 0 {
 		usage = []byte(`{}`)
 	}
-	tag, err := s.Pool.Exec(ctx, `UPDATE generation_tasks SET status='completed',progress=100,upstream_status='SUCCESS',image_results=$3::jsonb,result_oss_url=$4,thumb_url=$4,provider_request_id=$5,cost_snapshot=$6::jsonb,completed_at=NOW(),claim_expires_at=NULL,claimed_at=NULL,submit_uncertain=FALSE,fail_reason='',image_spool_path='',updated_at=NOW() WHERE id=$1 AND claim_token=$2 AND status='running'`, t.InternalID, t.ClaimToken, string(raw), results[0].URL, requestID, string(usage))
+	// Keep the spool pointer until filesystem deletion succeeds. A crash after
+	// this commit must leave enough durable information for cleanup to resume.
+	tag, err := s.Pool.Exec(ctx, `UPDATE generation_tasks SET status='completed',progress=100,upstream_status='SUCCESS',image_results=$3::jsonb,result_oss_url=$4,thumb_url=$4,provider_request_id=$5,cost_snapshot=$6::jsonb,completed_at=NOW(),claim_expires_at=NULL,claimed_at=NULL,submit_uncertain=FALSE,fail_reason='',updated_at=NOW() WHERE id=$1 AND claim_token=$2 AND status='running'`, t.InternalID, t.ClaimToken, string(raw), results[0].URL, requestID, string(usage))
 	if err == nil && tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
@@ -411,5 +413,45 @@ func (s *Store) RetryImageStorage(ctx context.Context, t *ImageTask) error {
 
 func (s *Store) ClearFailedImageSpool(ctx context.Context, t *ImageTask) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE generation_tasks SET image_spool_path='' WHERE id=$1 AND claim_token=$2 AND status='failed'`, t.InternalID, t.ClaimToken)
+	return err
+}
+
+type ImageSpoolCleanup struct {
+	TaskID   int64
+	PublicID string
+	Path     string
+}
+
+// PendingImageSpoolCleanup reads only registered task-owned files. Active and
+// review-held results are kept available for delivery; no disk scan is needed.
+func (s *Store) PendingImageSpoolCleanup(ctx context.Context, limit int) ([]ImageSpoolCleanup, error) {
+	if limit < 1 || limit > 100 {
+		limit = 20
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT id,public_id,image_spool_path FROM generation_tasks
+WHERE task_kind='image' AND status IN ('completed','failed','cancelled')
+AND NOT submit_uncertain AND image_spool_path<>'' ORDER BY updated_at,id LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ImageSpoolCleanup{}
+	for rows.Next() {
+		var item ImageSpoolCleanup
+		if err := rows.Scan(&item.TaskID, &item.PublicID, &item.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) FinishImageSpoolCleanup(ctx context.Context, item ImageSpoolCleanup, removed bool) error {
+	// The expected path and terminal-state fence also make concurrent trash
+	// cleanup harmless. Failed removals rotate behind other pending files.
+	_, err := s.Pool.Exec(ctx, `UPDATE generation_tasks
+SET image_spool_path=CASE WHEN $3 THEN '' ELSE image_spool_path END,updated_at=NOW()
+WHERE id=$1 AND task_kind='image' AND image_spool_path=$2
+AND status IN ('completed','failed','cancelled') AND NOT submit_uncertain`, item.TaskID, item.Path, removed)
 	return err
 }

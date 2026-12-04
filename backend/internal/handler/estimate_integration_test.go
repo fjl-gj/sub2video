@@ -118,6 +118,32 @@ func TestEstimateDurationSecHTTPContractHasNoFinancialSideEffectsIntegration(t *
 	if storageReads.Load() == 0 || supplierRequests.Load() != 0 {
 		t.Fatalf("estimate must check storage without invoking the supplier: storageReads=%d supplierRequests=%d", storageReads.Load(), supplierRequests.Load())
 	}
+	for _, tc := range []struct {
+		name, inputs string
+		status       int
+	}{
+		{"three_reference_audios", `"prompt":"<Picture 1> with <Audio 1> and <Audio 3>","sourceMeta":{"refs":[{"type":"upload","id":"local-image"}],"audios":[{"type":"upload","id":"local-audio-1"},{"type":"upload","id":"local-audio-2"},{"type":"upload","id":"local-audio-3"}]}`, http.StatusOK},
+		{"audio_out_of_range", `"prompt":"<Audio 7>","sourceMeta":{"refs":[{"type":"upload","id":"local-image"}]}`, http.StatusBadRequest},
+		{"audio_zero", `"prompt":"<Audio 0>","sourceMeta":{"refs":[{"type":"upload","id":"local-image"}]}`, http.StatusBadRequest},
+		{"picture_missing", `"prompt":"<Picture 2>","sourceMeta":{"refs":[{"type":"upload","id":"local-image"}]}`, http.StatusBadRequest},
+		{"mixed_audio_contracts", `"sourceMeta":{"refs":[{"type":"upload","id":"local-image"}],"audio":{"type":"upload","id":"legacy"},"audios":[{"type":"upload","id":"canonical"}]}`, http.StatusBadRequest},
+		{"audio_capacity", `"sourceMeta":{"refs":[{"type":"upload","id":"local-image"}],"audios":[{"type":"upload","id":"1"},{"type":"upload","id":"2"},{"type":"upload","id":"3"},{"type":"upload","id":"4"}]}`, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := `{"modeId":"mode_multi_image","durationSec":5,"resolution":"768P","aspectRatio":"16:9","generateAudio":true,` + tc.inputs + `}`
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/client/tasks/estimate", strings.NewReader(payload))
+			request.Header.Set("Content-Type", "application/json")
+			request.Header.Set("Authorization", "Bearer "+deliveryTestToken(t, user, cfg.JWTSecret))
+			result := httptest.NewRecorder()
+			router.ServeHTTP(result, request)
+			if result.Code != tc.status {
+				t.Fatalf("estimate status=%d want=%d body=%s", result.Code, tc.status, result.Body.String())
+			}
+			if after := snapshot(); after != before || supplierRequests.Load() != 0 {
+				t.Fatalf("reference estimate left financial/provider side effects: before=%+v after=%+v supplierRequests=%d", before, after, supplierRequests.Load())
+			}
+		})
+	}
 	// A reset/unconfigured environment has no recommendable model. This is a
 	// public availability failure, not an internal server error, and still must
 	// not create financial records or contact a generation supplier.

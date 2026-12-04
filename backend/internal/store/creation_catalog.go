@@ -48,6 +48,7 @@ type CreationOptions struct {
 	Resolutions            []string
 	AspectRatios           []string
 	SupportsGeneratedAudio bool
+	MaxReferenceAudios     int
 	MinImages              int
 	MaxImages              int
 	DefaultDuration        int
@@ -106,7 +107,8 @@ type DirectRouteRequest struct {
 	GenerateAudio   bool
 	// ImageCount is derived from client source references and is used only for
 	// capability filtering. The task snapshot remains the dispatch authority.
-	ImageCount int
+	ImageCount          int
+	ReferenceAudioCount int
 	// SupplierTokenFallback is an internal runtime credential hint. It is
 	// populated by the handler from configuration and is never client input.
 	SupplierTokenFallback string
@@ -166,18 +168,20 @@ type SupplierCostRule struct {
 // compatible with existing quote snapshots while the management surface is
 // migrated away from workflow-owned policies.
 type ModelConfiguration struct {
-	ModelID            string
-	ModelCode          string
-	ModelName          string
-	CarrierID          string
-	CarrierName        string
-	WorkflowID         string
-	WorkflowName       string
-	Enabled            bool
-	RecommendationRank int
-	DisplayBadge       string
-	DefaultDuration    int
-	DefaultResolution  string
+	ModelID              string
+	ModelCode            string
+	ModelName            string
+	CarrierID            string
+	CarrierName          string
+	WorkflowID           string
+	WorkflowName         string
+	Enabled              bool
+	RecommendationRank   int
+	DisplayBadge         string
+	DefaultDuration      int
+	DefaultResolution    string
+	PreferredExecutionID *string
+	Revision             int64
 }
 
 type AdminCreationMode struct{ CreationMode }
@@ -224,6 +228,7 @@ JOIN mode_model_policies p ON p.model_id=m.id AND p.enabled
 JOIN creation_modes mode ON mode.id=p.mode_id AND mode.status='published'
 JOIN supplier_model_bindings binding ON binding.model_id=m.id AND binding.enabled AND binding.status='active'
 JOIN supplier_executions execution ON execution.binding_id=binding.id AND execution.mode_id=p.mode_id
+  AND (p.preferred_execution_id IS NULL OR p.preferred_execution_id=execution.id)
   AND execution.enabled AND execution.health_status NOT IN ('degraded', 'unavailable')
   AND execution.quota_status NOT IN ('unavailable','exhausted')
   AND execution.execution_type='workflow'
@@ -267,6 +272,7 @@ JOIN mode_model_policies p ON p.model_id=m.id AND p.enabled
 JOIN creation_modes mode ON mode.id=p.mode_id AND mode.status='published'
 JOIN supplier_model_bindings binding ON binding.model_id=m.id AND binding.enabled AND binding.status='active'
 JOIN supplier_executions execution ON execution.binding_id=binding.id AND execution.mode_id=mode.id
+  AND (p.preferred_execution_id IS NULL OR p.preferred_execution_id=execution.id)
   AND execution.enabled AND execution.health_status NOT IN ('degraded', 'unavailable')
   AND execution.quota_status NOT IN ('unavailable','exhausted')
   AND execution.execution_type='workflow'
@@ -304,7 +310,7 @@ ORDER BY c.code, m.sort_order, m.code`, tokenFallback, s.videoPricing.Settings.E
 		return nil, err
 	}
 	rows.Close()
-	if s.videoPricing.Settings.Enabled {
+	{
 		models := make([]CreationCatalogModel, 0, len(catalog.Models))
 		carriers := make(map[string]bool)
 		for _, model := range catalog.Models {
@@ -379,6 +385,9 @@ func (s *Store) ResolveCreationOptionsWithFallback(ctx context.Context, modeID, 
 		return nil, errors.New("当前模型暂无可用供给")
 	}
 	options := &CreationOptions{DefaultDuration: 5, DefaultResolution: "768P"}
+	if err := s.routeDB().QueryRow(ctx, `SELECT default_duration,default_resolution FROM mode_model_policies WHERE mode_id=(SELECT id FROM creation_modes WHERE public_id=$1) AND model_id=(SELECT id FROM models WHERE public_id=$2)`, mode.ID, modelID).Scan(&options.DefaultDuration, &options.DefaultResolution); err != nil {
+		return nil, err
+	}
 	durations := map[int]bool{}
 	resolutions := map[string]bool{}
 	aspects := map[string]bool{}
@@ -402,6 +411,9 @@ func (s *Store) ResolveCreationOptionsWithFallback(ctx context.Context, modeID, 
 			resolutions[value], nonAudioAvailable = true, true
 			if withAudio {
 				options.SupportsGeneratedAudio = true
+				if capacity := ReferenceAudioCapacity(offering); capacity > options.MaxReferenceAudios {
+					options.MaxReferenceAudios = capacity
+				}
 			}
 		}
 		if !nonAudioAvailable {
@@ -438,6 +450,16 @@ func (s *Store) ResolveCreationOptionsWithFallback(ctx context.Context, modeID, 
 	if len(options.Resolutions) == 0 || len(options.Durations) == 0 || len(options.AspectRatios) == 0 {
 		return nil, errors.New("当前模型暂无可用供给")
 	}
+	defaultDurationAvailable := false
+	for _, duration := range options.Durations {
+		defaultDurationAvailable = defaultDurationAvailable || duration == options.DefaultDuration
+	}
+	if !defaultDurationAvailable {
+		options.DefaultDuration = options.Durations[0]
+	}
+	if !includes(options.Resolutions, options.DefaultResolution) {
+		options.DefaultResolution = options.Resolutions[0]
+	}
 	return options, nil
 }
 
@@ -460,8 +482,11 @@ func validateModeInput(ctx context.Context, s *Store, userID int64, constraints 
 	if err := ValidateCreationSourceShape(constraints.ModeCode, *meta); err != nil {
 		return err
 	}
-	if meta.Audio != nil {
-		if err := s.validateReferenceAudioSource(ctx, userID, meta.Audio); err != nil {
+	if err := ValidatePromptReferences(constraints.ModeCode, prompt, *meta); err != nil {
+		return err
+	}
+	for _, audio := range meta.ReferenceAudios() {
+		if err := s.validateReferenceAudioSource(ctx, userID, &audio); err != nil {
 			return err
 		}
 	}
@@ -596,6 +621,7 @@ WHERE p.mode_id=(SELECT id FROM creation_modes WHERE public_id=$1 AND status='pu
 	      AND (retail.effective_from IS NULL OR retail.effective_from <= $4)
 	      AND (retail.effective_to IS NULL OR retail.effective_to > $4)
     WHERE execution.mode_id=p.mode_id
+          AND (p.preferred_execution_id IS NULL OR p.preferred_execution_id=execution.id)
 	      AND ($3::boolean OR retail.id IS NOT NULL)
       AND execution.enabled AND execution.health_status NOT IN ('degraded', 'unavailable')
       AND execution.quota_status NOT IN ('unavailable', 'exhausted')
@@ -620,7 +646,7 @@ ORDER BY MIN(p.recommendation_rank), m.public_id`, modeID, tokenFallback, s.vide
 		return nil, err
 	}
 	rows.Close()
-	if s.videoPricing.Settings.Enabled {
+	{
 		filtered := make([]string, 0, len(ids))
 		for _, id := range ids {
 			available, err := s.hasAnyBillableVideoExecution(ctx, modeID, id, tokenFallback)
@@ -715,6 +741,9 @@ func offeringMatches(offering SupplierOffering, in DirectRouteRequest) bool {
 	if in.GenerateAudio && !offering.SupportsGeneratedAudio {
 		return false
 	}
+	if in.ReferenceAudioCount > ReferenceAudioCapacity(offering) {
+		return false
+	}
 	// A configured minimum is a hard capability requirement. Treat an absent
 	// reference list as zero so estimates cannot route a multi-image request to
 	// an execution that will reject it later during submission.
@@ -790,9 +819,8 @@ func (s *Store) CheapestAvailableRetailPriceWithFallback(ctx context.Context, to
 		return s.cheapestDynamicVideoPrice(ctx, tokenFallback)
 	}
 	tokenFallback = strings.TrimSpace(tokenFallback)
-	var price *float64
-	err = s.routeDB().QueryRow(ctx, `
-SELECT MIN(retail.price_per_sec::float8)
+	rows, err := s.routeDB().Query(ctx, `
+SELECT mode.public_id, model.public_id, MIN(retail.price_per_sec::float8)
 FROM retail_price_rules retail
 JOIN creation_modes mode ON mode.id=retail.mode_id AND mode.status='published'
 JOIN supplier_executions execution ON execution.mode_id=mode.id
@@ -806,6 +834,7 @@ JOIN supplier_model_bindings binding ON binding.id=execution.binding_id AND bind
 JOIN models model ON model.id=binding.model_id AND model.enabled
 JOIN carriers carrier ON carrier.id=model.carrier_id AND carrier.enabled
 JOIN mode_model_policies policy ON policy.mode_id=mode.id AND policy.model_id=model.id AND policy.enabled
+  AND (policy.preferred_execution_id IS NULL OR policy.preferred_execution_id=execution.id)
 JOIN suppliers supplier ON supplier.id=binding.supplier_id AND supplier.enabled
   AND supplier.status NOT IN ('disabled', 'unavailable', 'degraded')
 	JOIN supplier_cost_rules cost ON cost.execution_id=execution.id AND cost.resolution=retail.resolution
@@ -818,14 +847,41 @@ JOIN suppliers supplier ON supplier.id=binding.supplier_id AND supplier.enabled
 WHERE retail.model_id IS NULL AND retail.status='active'
   AND (retail.effective_from IS NULL OR retail.effective_from <= $2)
   AND (retail.effective_to IS NULL OR retail.effective_to > $2)
-  AND (supplier.token_encrypted <> '' OR (LOWER(supplier.code)='autodl' AND $1 <> ''))`, tokenFallback, s.videoPricing.Time).Scan(&price)
+	AND (supplier.token_encrypted <> '' OR (LOWER(supplier.code)='autodl' AND $1 <> ''))
+GROUP BY mode.public_id,model.public_id`, tokenFallback, s.videoPricing.Time)
 	if err != nil {
 		return 0, false, err
 	}
-	if price == nil {
-		return 0, false, nil
+	type candidate struct {
+		modeID, modelID string
+		price           float64
 	}
-	return *price, true, nil
+	var candidates []candidate
+	for rows.Next() {
+		var item candidate
+		if err := rows.Scan(&item.modeID, &item.modelID, &item.price); err != nil {
+			rows.Close()
+			return 0, false, err
+		}
+		candidates = append(candidates, item)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return 0, false, err
+	}
+	var lowest float64
+	available := false
+	for _, item := range candidates {
+		valid, err := s.hasAnyBillableVideoExecution(ctx, item.modeID, item.modelID, tokenFallback)
+		if err != nil {
+			return 0, false, err
+		}
+		if valid && (!available || item.price < lowest) {
+			lowest, available = item.price, true
+		}
+	}
+	return lowest, available, nil
 }
 
 func includes(values []string, value string) bool {

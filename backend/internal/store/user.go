@@ -259,16 +259,28 @@ func (s *Store) MarkEmailVerified(ctx context.Context, userID int64) error {
 }
 
 func (s *Store) UpdatePasswordHash(ctx context.Context, userID int64, passwordHash string) error {
+	return s.updatePasswordHash(ctx, userID, passwordHash, nil)
+}
+
+func (s *Store) UpdatePasswordHashForVersion(ctx context.Context, userID int64, passwordHash string, tokenVersion int) error {
+	return s.updatePasswordHash(ctx, userID, passwordHash, &tokenVersion)
+}
+
+func (s *Store) updatePasswordHash(ctx context.Context, userID int64, passwordHash string, tokenVersion *int) error {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE users SET password_hash=$1,token_version=token_version+1,updated_at=NOW() WHERE id=$2 AND deleted_at IS NULL`, passwordHash, userID)
+	tag, err := tx.Exec(ctx, `UPDATE users SET password_hash=$1,token_version=token_version+1,updated_at=NOW()
+WHERE id=$2 AND deleted_at IS NULL AND ($3::integer IS NULL OR token_version=$3)`, passwordHash, userID, tokenVersion)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() != 1 {
+		if tokenVersion != nil {
+			return ErrAuthStateChanged
+		}
 		return ErrNotFound
 	}
 	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {

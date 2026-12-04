@@ -360,12 +360,20 @@ func (s *Store) UpdateTicketStatus(ctx context.Context, publicID, statusCN strin
 	return nil
 }
 
-func (s *Store) AdminCancelTask(ctx context.Context, taskPublicID string) (*Task, float64, error) {
+var ErrAdminTaskCancellation = errors.New("任务已经提交或状态已变化，请刷新核对")
+
+func (s *Store) AdminCancelTask(ctx context.Context, actorID int64, taskPublicID string) (*Task, float64, error) {
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockCustomerAdministrator(ctx, tx, actorID); err != nil {
+		if errors.Is(err, ErrCustomerForbidden) {
+			return nil, 0, ErrReconciliationForbidden
+		}
+		return nil, 0, err
+	}
 
 	var id, userID int64
 	var status, title string
@@ -375,7 +383,7 @@ func (s *Store) AdminCancelTask(ctx context.Context, taskPublicID string) (*Task
 SELECT id, user_id, status, cost::float8, title, execution_mode IN ('provider','image_api') AND (submit_started OR submit_uncertain OR upstream_task_id<>'') FROM generation_tasks WHERE public_id=$1 FOR UPDATE`,
 		taskPublicID).Scan(&id, &userID, &status, &cost, &title, &providerInFlight)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, 0, errors.New("任务不存在")
+		return nil, 0, ErrNotFound
 	}
 	if err != nil {
 		return nil, 0, err
@@ -386,23 +394,24 @@ SELECT id, user_id, status, cost::float8, title, execution_mode IN ('provider','
 		// or reporting a misleading state transition error.
 		if status == "failed" {
 			var refunded float64
+			var hasRefund bool
 			if err = tx.QueryRow(ctx, `
-SELECT COALESCE(SUM(amount::float8), 0)
+SELECT COALESCE(SUM(amount::float8), 0),COUNT(*)>0
 FROM wallet_ledger
-WHERE user_id=$1 AND ref_type='task' AND ref_id=$2 AND type='task_refund'`, userID, taskPublicID).Scan(&refunded); err != nil {
+WHERE user_id=$1 AND ref_type='task' AND ref_id=$2 AND type='task_refund'`, userID, taskPublicID).Scan(&refunded, &hasRefund); err != nil {
 				return nil, 0, err
 			}
-			if refunded > 0 {
+			if hasRefund {
 				if err = tx.Commit(ctx); err != nil {
 					return nil, 0, err
 				}
 				return &Task{ID: taskPublicID, Title: title, Status: "失败", Cost: cost}, refunded, nil
 			}
 		}
-		return nil, 0, errors.New("该任务无法终止")
+		return nil, 0, ErrAdminTaskCancellation
 	}
 	if providerInFlight {
-		return nil, 0, errors.New("任务已提交或提交结果未知，请先核对上游状态")
+		return nil, 0, ErrAdminTaskCancellation
 	}
 	if _, err = tx.Exec(ctx, `
 UPDATE generation_tasks SET status='failed', progress=0, upstream_status='CANCELLED_BY_ADMIN',
@@ -425,6 +434,10 @@ VALUES ($1,$2,'task_refund',$3,$4,'task',$5,$6)`,
 		return nil, 0, err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE consumption_orders SET status='refunded', refunded_at=NOW() WHERE task_id=$1 AND status='paid'`, id); err != nil {
+		return nil, 0, err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO admin_audit_logs(public_id,actor_user_id,action,target_type,target_id,details)
+VALUES($1,$2,'task.cancel_refund','task',$3,jsonb_build_object('refund',$4::numeric))`, NewAuditID(), actorID, taskPublicID, cost); err != nil {
 		return nil, 0, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -478,6 +491,9 @@ func (s *Store) GetAdminTaskDetail(ctx context.Context, taskPublicID string) (ma
 		pollAttempts                                                                                          int
 		kind, projectID                                                                                       string
 		imageParams, imageResults                                                                             []byte
+		executionMode                                                                                         string
+		refundAmount                                                                                          float64
+		orderStatus                                                                                           string
 	)
 	err := s.Pool.QueryRow(ctx, `
 SELECT t.title, t.workflow, t.status, t.progress, t.duration_sec, t.resolution,
@@ -487,7 +503,9 @@ SELECT t.title, t.workflow, t.status, t.progress, t.duration_sec, t.resolution,
        t.retail_snapshot, t.cost_snapshot, t.offering_snapshot, t.input_snapshot, t.execution_type, t.execution_snapshot, t.result_url, t.result_oss_url,
        u.email, u.display_name, t.created_at, t.updated_at,
        t.provider_request_id, t.submit_uncertain, t.claimed_at, t.claim_expires_at, t.execution_deadline, t.poll_attempts, t.next_poll_at,
-       t.task_kind,t.image_params,t.image_results,COALESCE(t.project_public_id,'')
+       t.task_kind,t.image_params,t.image_results,COALESCE(t.project_public_id,''),t.execution_mode,
+       COALESCE((SELECT SUM(amount)::float8 FROM wallet_ledger WHERE ref_type='task' AND ref_id=t.public_id AND type='task_refund'),0),
+       COALESCE((SELECT status FROM consumption_orders WHERE task_id=t.id ORDER BY id DESC LIMIT 1),'')
 FROM generation_tasks t JOIN users u ON u.id=t.user_id
 WHERE t.public_id=$1`, taskPublicID).Scan(
 		&title, &workflow, &status, &progress, &duration, &resolution,
@@ -497,7 +515,7 @@ WHERE t.public_id=$1`, taskPublicID).Scan(
 		&retailSnap, &costSnap, &offeringSnap, &inputSnap, &executionType, &executionSnap, &resultURL, &ossURL,
 		&userEmail, &userName, &created, &updated,
 		&providerRequestID, &submitUncertain, &claimedAt, &claimExpiresAt, &deadline, &pollAttempts, &nextPollAt,
-		&kind, &imageParams, &imageResults, &projectID,
+		&kind, &imageParams, &imageResults, &projectID, &executionMode, &refundAmount, &orderStatus,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -525,6 +543,9 @@ WHERE t.public_id=$1`, taskPublicID).Scan(
 		return nil, err
 	}
 	return map[string]any{
+		"reviewRequired":  (status == "queued" || status == "running") && (submitUncertain || upStatus == "SUBMIT_UNKNOWN"),
+		"recoveryActions": taskRecoveryActions(status, upStatus, executionMode, upTask, fail, submitUncertain),
+		"recoveryVersion": updated.UTC().Format(time.RFC3339Nano), "refundAmount": refundAmount, "orderStatus": orderStatus,
 		"kind": kind, "imageParams": jsonRawOrObj(imageParams), "results": jsonRawOrObj(imageResults), "projectId": projectID,
 		"id": taskPublicID, "title": title, "mode": workflow, "modeId": modeID,
 		"modelId": modelID, "quoteId": quoteID, "generateAudio": generateAudio,

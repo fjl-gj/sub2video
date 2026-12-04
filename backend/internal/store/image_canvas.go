@@ -95,7 +95,7 @@ func ValidateCanvasDocument(doc *CanvasDocument) error {
 	}
 	if doc.Draft != nil {
 		d := doc.Draft
-		if utf8.RuneCountInString(d.Prompt) > 4000 || len(d.ModelID) > 128 || len(d.Size) > 32 || len(d.Quality) > 16 || d.SourceMeta.First != nil || d.SourceMeta.Last != nil || len(d.SourceMeta.Extras) > 0 || d.SourceMeta.Audio != nil || len(d.SourceMeta.Refs) > 4 {
+		if utf8.RuneCountInString(d.Prompt) > 4000 || len(d.ModelID) > 128 || len(d.Size) > 32 || len(d.Quality) > 16 || d.SourceMeta.First != nil || d.SourceMeta.Last != nil || len(d.SourceMeta.Extras) > 0 || d.SourceMeta.HasReferenceAudio() || len(d.SourceMeta.Refs) > 4 {
 			return errors.New("创作草稿格式不正确")
 		}
 		for _, r := range d.SourceMeta.Refs {

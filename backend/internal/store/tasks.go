@@ -86,19 +86,33 @@ type SourceRefItem struct {
 	ID   string `json:"id"`
 }
 
-// SourceMeta carries image inputs and an optional creator-provided reference
-// audio upload. The audio source is retained in the task snapshot, never sent
-// back through the client task API.
+// SourceMeta retains ordered creator inputs in the immutable task snapshot.
+// Audio is the historical one-file contract; new clients use Audios.
 type SourceMeta struct {
 	First  *SourceRefItem  `json:"first,omitempty"`
 	Last   *SourceRefItem  `json:"last,omitempty"`
 	Extras []SourceRefItem `json:"extras,omitempty"`
 	Refs   []SourceRefItem `json:"refs,omitempty"`
 	Audio  *SourceRefItem  `json:"audio,omitempty"`
+	Audios []SourceRefItem `json:"audios,omitempty"`
 }
 
 func (m SourceMeta) Empty() bool {
-	return m.VisualEmpty() && m.Audio == nil
+	return m.VisualEmpty() && !m.HasReferenceAudio()
+}
+
+func (m SourceMeta) HasReferenceAudio() bool { return m.Audio != nil || len(m.Audios) > 0 }
+
+// ReferenceAudios reads both stored contracts without rewriting historical
+// snapshots. ValidateReferenceAudioShape rejects an ambiguous mixed request.
+func (m SourceMeta) ReferenceAudios() []SourceRefItem {
+	if m.Audios != nil {
+		return m.Audios
+	}
+	if m.Audio != nil {
+		return []SourceRefItem{*m.Audio}
+	}
+	return nil
 }
 
 func (m SourceMeta) VisualEmpty() bool {
@@ -145,6 +159,9 @@ func validateModeImageCount(modeCode string, count int) error {
 // reading uploads or assets. Estimates may use pending local references;
 // submission separately validates every actual reference's ownership.
 func ValidateCreationSourceShape(modeCode string, meta SourceMeta) error {
+	if err := ValidateReferenceAudioShape(meta); err != nil {
+		return err
+	}
 	if err := validateModeImageCount(modeCode, meta.ImageCount()); err != nil {
 		return err
 	}

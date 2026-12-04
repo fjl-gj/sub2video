@@ -229,7 +229,7 @@ func validateVideoExpectedTotal(route *ResolvedRoute, expected *float64) error {
 
 func (s *Store) cheapestDynamicVideoPrice(ctx context.Context, tokenFallback string) (float64, bool, error) {
 	rows, err := s.routeDB().Query(ctx, `
-SELECT model.public_id,
+SELECT mode.public_id,model.public_id,
        MIN(CASE WHEN $3::boolean THEN cost.price_per_sec_peak ELSE cost.price_per_sec_offpeak END)::float8
 FROM supplier_executions execution
 JOIN creation_modes mode ON mode.id=execution.mode_id AND mode.status='published'
@@ -237,6 +237,7 @@ JOIN supplier_model_bindings binding ON binding.id=execution.binding_id AND bind
 JOIN models model ON model.id=binding.model_id AND model.enabled
 JOIN carriers carrier ON carrier.id=model.carrier_id AND carrier.enabled
 JOIN mode_model_policies policy ON policy.mode_id=mode.id AND policy.model_id=model.id AND policy.enabled
+  AND (policy.preferred_execution_id IS NULL OR policy.preferred_execution_id=execution.id)
 JOIN suppliers supplier ON supplier.id=binding.supplier_id AND supplier.enabled
   AND supplier.status NOT IN ('disabled','unavailable','degraded')
 JOIN supplier_cost_rules cost ON cost.execution_id=execution.id AND cost.status='active'
@@ -251,21 +252,40 @@ WHERE execution.enabled AND execution.health_status NOT IN ('degraded','unavaila
   AND execution.quota_status NOT IN ('unavailable','exhausted')
   AND execution.execution_type='workflow' AND execution.adapter_code='autodl_h3_v1'
   AND (supplier.token_encrypted<>'' OR (LOWER(supplier.code)='autodl' AND $1<>''))
-GROUP BY model.public_id`, strings.TrimSpace(tokenFallback), s.videoPricing.Time, videoCostPeriod(s.videoPricing.Time) == "peak")
+GROUP BY mode.public_id,model.public_id`, strings.TrimSpace(tokenFallback), s.videoPricing.Time, videoCostPeriod(s.videoPricing.Time) == "peak")
 	if err != nil {
 		return 0, false, err
 	}
-	defer rows.Close()
-	var lowest float64
-	available := false
+	type candidate struct {
+		modeID, modelID string
+		cost            float64
+	}
+	var candidates []candidate
 	for rows.Next() {
-		var modelID string
-		var cost float64
-		if err = rows.Scan(&modelID, &cost); err != nil {
+		var item candidate
+		if err = rows.Scan(&item.modeID, &item.modelID, &item.cost); err != nil {
+			rows.Close()
 			return 0, false, err
 		}
-		k, _ := s.videoPricing.Settings.multiplierFor(modelID)
-		price, ok := videoUnitPrice(cost, k)
+		candidates = append(candidates, item)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return 0, false, err
+	}
+	var lowest float64
+	available := false
+	for _, item := range candidates {
+		valid, err := s.hasAnyBillableVideoExecution(ctx, item.modeID, item.modelID, tokenFallback)
+		if err != nil {
+			return 0, false, err
+		}
+		if !valid {
+			continue
+		}
+		k, _ := s.videoPricing.Settings.multiplierFor(item.modelID)
+		price, ok := videoUnitPrice(item.cost, k)
 		if !ok {
 			continue
 		}
@@ -273,7 +293,7 @@ GROUP BY model.public_id`, strings.TrimSpace(tokenFallback), s.videoPricing.Time
 			lowest, available = price, true
 		}
 	}
-	return lowest, available, rows.Err()
+	return lowest, available, nil
 }
 
 func (s *Store) hasAnyBillableVideoExecution(ctx context.Context, modeID, modelID, tokenFallback string) (bool, error) {

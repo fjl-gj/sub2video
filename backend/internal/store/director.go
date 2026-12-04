@@ -92,7 +92,7 @@ func ValidateDirectorShots(shots []DirectorShot) error {
 		if shot.AspectRatio != "" && !directorAspectPattern.MatchString(shot.AspectRatio) {
 			return directorInvalid("画幅比例格式不正确")
 		}
-		if shot.SourceMeta.Audio != nil {
+		if shot.SourceMeta.HasReferenceAudio() {
 			return directorInvalid("导演台暂不支持参考音频")
 		}
 		refs := directorReferences(shot.SourceMeta)

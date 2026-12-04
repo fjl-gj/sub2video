@@ -1,0 +1,2 @@
+ALTER TABLE redeem_codes
+  ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ NULL;

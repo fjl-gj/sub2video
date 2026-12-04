@@ -57,8 +57,9 @@ type CodeData struct {
 }
 
 type ResetTokenData struct {
-	Token     string    `json:"token"`
-	CreatedAt time.Time `json:"created_at"`
+	Token        string    `json:"token"`
+	CreatedAt    time.Time `json:"created_at"`
+	TokenVersion *int      `json:"token_version,omitempty"`
 }
 
 type Service struct {
@@ -159,6 +160,10 @@ func (s *Service) VerifyCode(ctx context.Context, email, code string) error {
 
 func (s *Service) SendPasswordReset(ctx context.Context, email, siteName, resetBaseURL string) error {
 	email = strings.ToLower(strings.TrimSpace(email))
+	user, err := s.Store.GetUserByEmail(ctx, email)
+	if err != nil {
+		return err
+	}
 	coolKey := "password_reset_sent:" + email
 	if n, _ := s.Redis.Exists(ctx, coolKey).Result(); n > 0 {
 		return nil
@@ -167,7 +172,7 @@ func (s *Service) SendPasswordReset(ctx context.Context, email, siteName, resetB
 	token := ""
 	if raw, err := s.Redis.Get(ctx, tokenKey).Result(); err == nil {
 		var existing ResetTokenData
-		if json.Unmarshal([]byte(raw), &existing) == nil {
+		if json.Unmarshal([]byte(raw), &existing) == nil && existing.TokenVersion != nil && *existing.TokenVersion == user.TokenVersion {
 			token = existing.Token
 		}
 	}
@@ -177,7 +182,7 @@ func (s *Service) SendPasswordReset(ctx context.Context, email, siteName, resetB
 			return err
 		}
 		token = t
-		b, _ := json.Marshal(ResetTokenData{Token: token, CreatedAt: time.Now()})
+		b, _ := json.Marshal(ResetTokenData{Token: token, CreatedAt: time.Now(), TokenVersion: &user.TokenVersion})
 		if err := s.Redis.Set(ctx, tokenKey, b, passwordResetTokenTTL).Err(); err != nil {
 			return err
 		}
@@ -192,12 +197,15 @@ func (s *Service) SendPasswordReset(ctx context.Context, email, siteName, resetB
 	return nil
 }
 
-func (s *Service) ConsumeResetToken(ctx context.Context, email, token string) error {
+func (s *Service) VerifyResetToken(ctx context.Context, email, token string, tokenVersion int) error {
 	email = strings.ToLower(strings.TrimSpace(email))
 	key := "password_reset:" + email
 	raw, err := s.Redis.Get(ctx, key).Result()
-	if err != nil {
+	if errors.Is(err, redis.Nil) {
 		return ErrInvalidResetToken
+	}
+	if err != nil {
+		return err
 	}
 	var data ResetTokenData
 	if err := json.Unmarshal([]byte(raw), &data); err != nil {
@@ -206,7 +214,11 @@ func (s *Service) ConsumeResetToken(ctx context.Context, email, token string) er
 	if subtle.ConstantTimeCompare([]byte(data.Token), []byte(token)) != 1 {
 		return ErrInvalidResetToken
 	}
-	_ = s.Redis.Del(ctx, key).Err()
+	// Legacy links do not identify the account state when they were issued.
+	// Rebinding them now would bypass an intervening administrator reset.
+	if data.TokenVersion == nil || *data.TokenVersion != tokenVersion {
+		return ErrInvalidResetToken
+	}
 	return nil
 }
 
@@ -287,7 +299,7 @@ func connectSMTP(cfg *SMTPConfig) (*smtp.Client, error) {
 	if cfg.UseTLS {
 		conn, err := tls.DialWithDialer(dialer, "tcp", addr, tlsConfig)
 		if err == nil {
-			return smtp.NewClient(conn, cfg.Host)
+			return smtpClientWithDeadline(conn, cfg.Host, time.Now().Add(20*time.Second))
 		}
 		var recordErr tls.RecordHeaderError
 		if !errors.As(err, &recordErr) {
@@ -303,10 +315,8 @@ func connectStartTLS(dialer *net.Dialer, addr, host string, tlsConfig *tls.Confi
 	if err != nil {
 		return nil, err
 	}
-	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
-	client, err := smtp.NewClient(conn, host)
+	client, err := smtpClientWithDeadline(conn, host, time.Now().Add(20*time.Second))
 	if err != nil {
-		_ = conn.Close()
 		return nil, err
 	}
 	if ok, _ := client.Extension("STARTTLS"); ok {
@@ -317,6 +327,21 @@ func connectStartTLS(dialer *net.Dialer, addr, host string, tlsConfig *tls.Confi
 	} else if mandatory {
 		_ = client.Close()
 		return nil, errors.New("smtp server does not support STARTTLS")
+	}
+	return client, nil
+}
+
+// SMTP reads begin with the server greeting, after dialing and any implicit
+// TLS handshake have finished. Bound that phase and all later commands too.
+func smtpClientWithDeadline(conn net.Conn, host string, deadline time.Time) (*smtp.Client, error) {
+	if err := conn.SetDeadline(deadline); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
 	}
 	return client, nil
 }

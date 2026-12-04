@@ -46,6 +46,10 @@ func TestProviderInlineDispatchIntegration(t *testing.T) {
 	}
 	first := makeUpload(owner.ID, "first.png", "image/png", picture)
 	audio := makeUpload(owner.ID, "reference.wav", "audio/wav", audioBytes)
+	audio2Bytes := append(append([]byte{}, audioBytes...), 1, 2)
+	audio3Bytes := append(append([]byte{}, audioBytes...), 3, 4)
+	audio2 := makeUpload(owner.ID, "reference2.wav", "audio/wav", audio2Bytes)
+	audio3 := makeUpload(owner.ID, "reference3.wav", "audio/wav", audio3Bytes)
 	foreignUpload := makeUpload(other.ID, "foreign.png", "image/png", picture)
 	var objectReads, objectWrites, arbitraryReads atomic.Int32
 	objects := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +130,12 @@ func TestProviderInlineDispatchIntegration(t *testing.T) {
 	if _, err := st.Pool.Exec(ctx, `UPDATE suppliers SET token_encrypted='',base_url=$1 WHERE code='autodl'`, provider.URL); err != nil {
 		t.Fatal(err)
 	}
+	// U30 has no seeded price. This isolated fixture supplies one solely to
+	// exercise its verified three-audio dispatch contract without real supply.
+	if _, err := st.Pool.Exec(ctx, `INSERT INTO supplier_cost_rules(public_id,execution_id,resolution,generate_audio,price_per_sec_peak,price_per_sec_offpeak,currency,version,status)
+SELECT 'inline_u30_audio',id,'768P',TRUE,0.03,0.02,'CNY','test-v1','active' FROM supplier_executions WHERE workflow_code='minimax_h3_zm_u30'`); err != nil {
+		t.Fatal(err)
+	}
 	runner := &Runner{Store: st, Cfg: config.Config{AutoDLToken: "isolated-fake-provider", AutoDLBaseURL: provider.URL}}
 	newTask := func(mode string, meta store.SourceMeta, withAudio bool) *store.ProviderTask {
 		t.Helper()
@@ -176,6 +186,9 @@ func TestProviderInlineDispatchIntegration(t *testing.T) {
 		{"minimax_h3_lightx2v", "mode_first_last", store.SourceMeta{First: &first, Last: &last}, []string{"first_frame", "last_frame"}},
 		{"minimax_h3_zm_u08", "mode_multi_image", store.SourceMeta{Refs: []store.SourceRefItem{first, last}, Audio: &audio}, []string{"ref_image_0", "ref_image_1", "ref_audio_0"}},
 		{"minimax_h3_zm_u24", "mode_multi_image", store.SourceMeta{Refs: []store.SourceRefItem{first, last}, Audio: &audio}, []string{"ref_image_0", "ref_image_1", "ref_audio_0"}},
+		{"minimax_h3_zm_u08", "mode_multi_image", store.SourceMeta{Refs: []store.SourceRefItem{first}, Audios: []store.SourceRefItem{audio, audio2, audio3}}, []string{"ref_image_0", "ref_audio_0", "ref_audio_1", "ref_audio_2"}},
+		{"minimax_h3_zm_u24", "mode_multi_image", store.SourceMeta{Refs: []store.SourceRefItem{first}, Audios: []store.SourceRefItem{audio, audio2, audio3}}, []string{"ref_image_0", "ref_audio_0", "ref_audio_1", "ref_audio_2"}},
+		{"minimax_h3_zm_u30", "mode_multi_image", store.SourceMeta{Refs: []store.SourceRefItem{first}, Audios: []store.SourceRefItem{audio, audio2, audio3}}, []string{"ref_image_0", "ref_audio_0", "ref_audio_1", "ref_audio_2"}},
 	} {
 		t.Run(tc.workflow, func(t *testing.T) {
 			if tc.mode == "mode_multi_image" {
@@ -183,7 +196,7 @@ func TestProviderInlineDispatchIntegration(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			task := newTask(tc.mode, tc.meta, tc.meta.Audio != nil)
+			task := newTask(tc.mode, tc.meta, tc.meta.HasReferenceAudio())
 			if providerWorkflowCode(task) != tc.workflow {
 				t.Fatalf("unexpected locked workflow: %s", providerWorkflowCode(task))
 			}
@@ -198,6 +211,12 @@ func TestProviderInlineDispatchIntegration(t *testing.T) {
 				want := "data:image/png;base64," + base64.StdEncoding.EncodeToString(picture)
 				if field == "ref_audio_0" {
 					want = "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(audioBytes)
+				}
+				if field == "ref_audio_1" {
+					want = "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(audio2Bytes)
+				}
+				if field == "ref_audio_2" {
+					want = "data:audio/wav;base64," + base64.StdEncoding.EncodeToString(audio3Bytes)
 				}
 				if req.body[field] != want {
 					t.Errorf("%s did not contain the owned source bytes with the expected MIME", field)

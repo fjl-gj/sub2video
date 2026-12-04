@@ -238,7 +238,7 @@ func ValidateImageParams(in *ImageParams) error {
 	if in.Count != 1 || !imageModelID.MatchString(in.ModelID) || !imageSize.MatchString(in.Size) || in.Quality == "" {
 		return errors.New("图片模型、尺寸、质量或数量不正确")
 	}
-	if in.SourceMeta.First != nil || in.SourceMeta.Last != nil || len(in.SourceMeta.Extras) > 0 || in.SourceMeta.Audio != nil || len(in.SourceMeta.Refs) > 4 {
+	if in.SourceMeta.First != nil || in.SourceMeta.Last != nil || len(in.SourceMeta.Extras) > 0 || in.SourceMeta.HasReferenceAudio() || len(in.SourceMeta.Refs) > 4 {
 		return errors.New("图片参考只支持最多4张已有图片，不支持音频")
 	}
 	seen := map[string]bool{}

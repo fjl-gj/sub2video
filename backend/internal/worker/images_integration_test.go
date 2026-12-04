@@ -118,7 +118,26 @@ func TestImageWorkerDurableSpoolRecoveryWithoutPaidResubmissionIntegration(t *te
 	if _, err = os.Stat(state.SpoolPath); err != nil {
 		t.Fatal("durable spool missing")
 	}
-	if _, err = st.Pool.Exec(ctx, `UPDATE generation_tasks SET claim_expires_at=NOW()-INTERVAL '1 second',next_poll_at=NOW() WHERE public_id=$1`, created.Task.ID); err != nil {
+	if _, err = st.Pool.Exec(ctx, `UPDATE generation_tasks SET execution_deadline=NOW()-INTERVAL '1 second',claim_expires_at=NOW()-INTERVAL '1 second',next_poll_at=NOW() WHERE public_id=$1`, created.Task.ID); err != nil {
+		t.Fatal(err)
+	}
+	deadlineTask, err := st.ClaimImageTask(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	processImageTask(ctx, st, cfg, deadlineTask)
+	detail, err := st.GetAdminTaskDetail(ctx, created.Task.ID)
+	if err != nil || detail["upstreamStatus"] != "DELIVERY_REVIEW" || calls.Load() != 1 {
+		t.Fatalf("overdue generated image not held for review: state=%v calls=%d err=%v", detail["upstreamStatus"], calls.Load(), err)
+	}
+	if _, err = st.Pool.Exec(ctx, `UPDATE users SET role='admin' WHERE id=$1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = st.ReconcileTaskSubmission(ctx, u.ID, created.Task.ID, store.TaskReconciliationInput{
+		Action: "retry_delivery", Evidence: "确认本地结果图片完整，恢复交付已生成的图片", Confirmed: true, RecoveryVersion: detail["recoveryVersion"].(string),
+		ImageDelivery: &store.ImageDeliveryRecovery{Path: state.SpoolPath, Result: state.Results[0]},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 	storageUnavailable.Store(false)

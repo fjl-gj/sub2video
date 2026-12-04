@@ -35,6 +35,10 @@ func TestImagePricesAndReferencesAreExplicit(t *testing.T) {
 	if ValidateImageParams(&in) == nil {
 		t.Fatal("accepted image reference audio")
 	}
+	in.SourceMeta = SourceMeta{Audios: []SourceRefItem{{Type: "upload", ID: "aud_fixture"}}}
+	if ValidateImageParams(&in) == nil {
+		t.Fatal("accepted image reference audio list")
+	}
 }
 func TestCanvasDocumentBoundsDoNotAcceptInvalidCoordinates(t *testing.T) {
 	doc := CanvasDocument{Nodes: []CanvasNode{{ID: "one", Type: "image", X: 0, Y: 0, Width: 240, Height: 160}}, Viewport: CanvasViewport{Zoom: 1}}

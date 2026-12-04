@@ -47,8 +47,14 @@ func TestWorkerConfirmedParameterRejectionRefundsWithoutDisablingSupplyIntegrati
 			if err != nil {
 				t.Fatal(err)
 			}
-			out, err := st.CreateTaskDirect(ctx, user.ID, store.DirectTaskInput{DirectRouteRequest: store.DirectRouteRequest{ModeID: "mode_text_to_video", ModelID: "mdl_h3", DurationSeconds: 5, Resolution: "768P", AspectRatio: "16:9", SupplierTokenFallback: "isolated-fake-provider"}, ClientRequestID: "parameter-" + store.NewPublicID(), Prompt: "参考 <Audio 7> 的声音", Title: "参数拒绝"})
+			out, err := st.CreateTaskDirect(ctx, user.ID, store.DirectTaskInput{DirectRouteRequest: store.DirectRouteRequest{ModeID: "mode_text_to_video", ModelID: "mdl_h3", DurationSeconds: 5, Resolution: "768P", AspectRatio: "16:9", SupplierTokenFallback: "isolated-fake-provider"}, ClientRequestID: "parameter-" + store.NewPublicID(), Prompt: "参数拒绝测试镜头", Title: "参数拒绝"})
 			if err != nil {
+				t.Fatal(err)
+			}
+			// Reconstruct an already queued pre-validation task. New requests
+			// reject this prompt before charging, while historical tasks still
+			// require the provider rejection/refund path under test here.
+			if _, err := st.Pool.Exec(ctx, `UPDATE generation_tasks SET prompt=$2,input_snapshot=jsonb_set(input_snapshot,'{prompt}',to_jsonb($2::text)) WHERE public_id=$1`, out.Task.ID, "参考 <Audio 7> 的声音"); err != nil {
 				t.Fatal(err)
 			}
 			for tick := 0; tick < 2; tick++ {

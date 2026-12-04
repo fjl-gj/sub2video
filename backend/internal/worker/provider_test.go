@@ -286,6 +286,8 @@ func TestInlineReferenceFieldsPreservesWorkflowContracts(t *testing.T) {
 	first := store.SourceRefItem{Type: "upload", ID: "first"}
 	last := store.SourceRefItem{Type: "asset", ID: "last"}
 	audio := store.SourceRefItem{Type: "upload", ID: "audio"}
+	audio2 := store.SourceRefItem{Type: "upload", ID: "audio2"}
+	audio3 := store.SourceRefItem{Type: "upload", ID: "audio3"}
 	for _, tc := range []struct {
 		name, workflow string
 		meta           store.SourceMeta
@@ -302,6 +304,12 @@ func TestInlineReferenceFieldsPreservesWorkflowContracts(t *testing.T) {
 			[]providerReference{{"ref_image_0", "image", first}, {"ref_audio_1", "audio", audio}}},
 		{"u30 unchanged", "minimax_h3_zm_u30", store.SourceMeta{Refs: []store.SourceRefItem{first, last}, Audio: &audio}, nil,
 			[]providerReference{{"ref_image_0", "image", first}, {"ref_image_1", "image", last}, {"ref_audio_0", "audio", audio}}},
+		{"u08 ordered three audio", "minimax_h3_zm_u08", store.SourceMeta{Refs: []store.SourceRefItem{first}, Audios: []store.SourceRefItem{audio, audio2, audio3}}, nil,
+			[]providerReference{{"ref_image_0", "image", first}, {"ref_audio_0", "audio", audio}, {"ref_audio_1", "audio", audio2}, {"ref_audio_2", "audio", audio3}}},
+		{"u24 canonical order supersedes legacy mapping", "minimax_h3_zm_u24", store.SourceMeta{Refs: []store.SourceRefItem{first}, Audios: []store.SourceRefItem{audio, audio2, audio3}}, map[string]any{"audioField": "ref_audio_1"},
+			[]providerReference{{"ref_image_0", "image", first}, {"ref_audio_0", "audio", audio}, {"ref_audio_1", "audio", audio2}, {"ref_audio_2", "audio", audio3}}},
+		{"u30 ordered three audio", "minimax_h3_zm_u30", store.SourceMeta{Refs: []store.SourceRefItem{first}, Audios: []store.SourceRefItem{audio, audio2, audio3}}, nil,
+			[]providerReference{{"ref_image_0", "image", first}, {"ref_audio_0", "audio", audio}, {"ref_audio_1", "audio", audio2}, {"ref_audio_2", "audio", audio3}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := inlineReferenceFields(&store.ProviderTask{WorkflowCode: tc.workflow, SourceMeta: tc.meta, ParameterMapping: tc.mapping})
@@ -328,6 +336,9 @@ func TestInlineReferenceFieldsRejectsUnsupportedInputs(t *testing.T) {
 		{WorkflowCode: "minimax_h3_zm_u24", SourceMeta: store.SourceMeta{Refs: make([]store.SourceRefItem, 10)}},
 		{WorkflowCode: "minimax_h3_lightx2v", SourceMeta: store.SourceMeta{First: &first, Audio: &first}},
 		{WorkflowCode: "minimax_h3_zm_u30", SourceMeta: store.SourceMeta{First: &first, Audio: &first}, ParameterMapping: map[string]any{"audioField": "ref_audio_1"}},
+		{WorkflowCode: "minimax_h3_zm_u08", SourceMeta: store.SourceMeta{Refs: []store.SourceRefItem{first}, Audios: []store.SourceRefItem{first, first, first, first}}},
+		{WorkflowCode: "minimax_h3_zm_u08", SourceMeta: store.SourceMeta{Refs: []store.SourceRefItem{first}, Audio: &first, Audios: []store.SourceRefItem{first}}},
+		{WorkflowCode: "minimax_h3_lightx2v", SourceMeta: store.SourceMeta{First: &first, Audios: []store.SourceRefItem{first}}},
 	} {
 		if _, err := inlineReferenceFields(task); err == nil {
 			t.Fatalf("invalid reference contract accepted: %+v", task)

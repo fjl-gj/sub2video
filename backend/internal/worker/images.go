@@ -26,7 +26,20 @@ func StartImages(ctx context.Context, st *store.Store, cfg config.Config, interv
 		defer close(done)
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
+		var nextCleanup time.Time
 		for {
+			if ctx.Err() != nil {
+				return
+			}
+			// Check once at startup, then at most once per minute. Cleanup
+			// failure must not put a historical-task scan on every claim tick.
+			if imageSpoolCleanupDue(time.Now(), &nextCleanup) {
+				cleanupCtx, stopCleanup := context.WithTimeout(ctx, 10*time.Second)
+				if err := cleanupImageSpools(cleanupCtx, st, cfg); err != nil {
+					log.Print("image spool cleanup deferred; retained for retry")
+				}
+				stopCleanup()
+			}
 			select {
 			case <-ctx.Done():
 				return
@@ -47,6 +60,16 @@ func StartImages(ctx context.Context, st *store.Store, cfg config.Config, interv
 	}()
 	return done
 }
+
+func imageSpoolCleanupDue(now time.Time, nextCheck *time.Time) bool {
+	if !nextCheck.IsZero() && now.Before(*nextCheck) {
+		return false
+	}
+	// Reserve the next interval before attempting I/O, including failed I/O.
+	*nextCheck = now.Add(time.Minute)
+	return true
+}
+
 func processImageTask(ctx context.Context, st *store.Store, cfg config.Config, t *store.ImageTask) {
 	objects := st.LoadObjectStore(ctx, cfg)
 	fail := func(reason string) bool {
@@ -59,10 +82,7 @@ func processImageTask(ctx context.Context, st *store.Store, cfg config.Config, t
 		return true
 	}
 	if t.SpoolPath != "" && t.Deadline != nil && time.Now().After(*t.Deadline) {
-		if fail("图片交付超时，费用已退回") && validImageSpool(cfg.UploadDir, t.ID, t.SpoolPath) {
-			_ = os.Remove(t.SpoolPath)
-			_ = st.ClearFailedImageSpool(context.WithoutCancel(ctx), t)
-		}
+		markImageDeliveryReview(ctx, st, t, t.ProviderRequestID, "图片已生成，交付超过等待期限，请管理员核对")
 		return
 	}
 	if t.SpoolPath == "" {
@@ -132,30 +152,31 @@ func processImageTask(ctx context.Context, st *store.Store, cfg config.Config, t
 		if result.MimeType == "image/gif" {
 			suffix = ".gif"
 		}
+		t.Usage = result.Usage
+		t.ProviderRequestID = result.RequestID
 		dir := filepath.Join(cfg.UploadDir, "image-results")
 		if err = os.MkdirAll(dir, 0o700); err != nil {
-			markImageUnknown(ctx, st, t, result.RequestID)
+			markImageDeliveryReview(ctx, st, t, result.RequestID, "图片已生成，本地保存失败，请管理员核对")
 			return
 		}
 		path := filepath.Join(dir, t.ID+suffix)
 		if err = os.WriteFile(path, result.Data, 0o600); err != nil {
-			markImageUnknown(ctx, st, t, result.RequestID)
+			_ = os.Remove(path)
+			markImageDeliveryReview(ctx, st, t, result.RequestID, "图片已生成，本地保存失败，请管理员核对")
 			return
 		}
 		metadata := store.ImageResult{ID: t.ID + "_1", MimeType: result.MimeType, Width: result.Width, Height: result.Height, SizeBytes: int64(len(result.Data))}
-		if err = st.StageImageResult(ctx, t, path, metadata, result.Usage, result.RequestID); err != nil {
-			markImageUnknown(ctx, st, t, result.RequestID)
-			return
-		}
 		t.SpoolPath = path
 		t.Results = []store.ImageResult{metadata}
-		t.Usage = result.Usage
-		t.ProviderRequestID = result.RequestID
+		if err = st.StageImageResult(ctx, t, path, metadata, result.Usage, result.RequestID); err != nil {
+			markImageDeliveryReview(ctx, st, t, result.RequestID, "图片已生成，本地结果记录保存失败，请管理员恢复交付")
+			return
+		}
 	}
 	// Storage retry never calls the paid supplier again. Only server-owned spool
 	// paths are accepted, and result metadata survives a process restart.
 	if !validImageSpool(cfg.UploadDir, t.ID, t.SpoolPath) || len(t.Results) != 1 {
-		fail("图片交付数据不完整，请联系支持")
+		markImageDeliveryReview(ctx, st, t, t.ProviderRequestID, "图片交付数据不完整，请管理员核对")
 		return
 	}
 	if !objects.Configured() {
@@ -164,13 +185,13 @@ func processImageTask(ctx context.Context, st *store.Store, cfg config.Config, t
 	}
 	file, err := os.Open(t.SpoolPath)
 	if err != nil {
-		fail("图片交付文件不可读取，请联系支持")
+		markImageDeliveryReview(ctx, st, t, t.ProviderRequestID, "图片交付文件不可读取，请管理员核对")
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(file, imageapi.MaxImageBytes+1))
 	file.Close()
 	if err != nil || len(data) == 0 || len(data) > imageapi.MaxImageBytes {
-		fail("图片交付文件不可读取，请联系支持")
+		markImageDeliveryReview(ctx, st, t, t.ProviderRequestID, "图片交付文件不可读取，请管理员核对")
 		return
 	}
 	result := t.Results[0]
@@ -186,12 +207,44 @@ func processImageTask(ctx context.Context, st *store.Store, cfg config.Config, t
 		log.Printf("image delivery persistence unavailable task=%s", t.ID)
 		return
 	}
-	_ = os.Remove(t.SpoolPath)
+	if err := cleanupImageSpool(final, st, cfg, store.ImageSpoolCleanup{TaskID: t.InternalID, PublicID: t.ID, Path: t.SpoolPath}); err != nil {
+		log.Printf("image spool cleanup deferred task=%s", t.ID)
+	}
 }
-func markImageUnknown(ctx context.Context, st *store.Store, t *store.ImageTask, request string) {
+
+func cleanupImageSpools(ctx context.Context, st *store.Store, cfg config.Config) error {
+	items, err := st.PendingImageSpoolCleanup(ctx, 20)
+	if err != nil {
+		return err
+	}
+	var cleanupErr error
+	for _, item := range items {
+		cleanupErr = errors.Join(cleanupErr, cleanupImageSpool(ctx, st, cfg, item))
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return cleanupErr
+}
+
+func cleanupImageSpool(ctx context.Context, st *store.Store, cfg config.Config, item store.ImageSpoolCleanup) error {
+	var removeErr error
+	if !validImageSpool(cfg.UploadDir, item.PublicID, item.Path) {
+		removeErr = errors.New("invalid task-owned image spool path")
+	} else {
+		removeErr = removeTrashFile(cfg.UploadDir, item.Path)
+		if errors.Is(removeErr, os.ErrNotExist) {
+			removeErr = nil
+		}
+	}
+	return errors.Join(removeErr, st.FinishImageSpoolCleanup(ctx, item, removeErr == nil))
+}
+func markImageDeliveryReview(ctx context.Context, st *store.Store, t *store.ImageTask, request, reason string) {
 	final, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()
-	_ = st.ImageSubmissionUnknown(final, t, request)
+	if err := st.MarkImageDeliveryReview(final, t, request, reason); err != nil {
+		log.Printf("image recovery state unavailable task=%s", t.ID)
+	}
 }
 func validImageSpool(root, id, path string) bool {
 	base, err := filepath.Abs(filepath.Join(root, "image-results"))

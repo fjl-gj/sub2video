@@ -130,7 +130,7 @@ func TestCustomerManagementAndIssuedRedemptionIntegration(t *testing.T) {
 	if _, err := svc.Refresh(ctx, pair.RefreshToken); err == nil {
 		t.Fatal("password reset retained refresh token")
 	}
-	issue := call("POST", "/api/v1/admin/redeem-codes", map[string]any{"amount": 0.05, "maxUses": 1, "expiresAt": time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "label": "isolated QA"}, 201)
+	issue := call("POST", "/api/v1/admin/redeem-codes", map[string]any{"requestId": "management-issue-fixture", "expectedRevision": "0", "amount": 0.05, "maxUses": 1, "expiresAt": time.Now().Add(time.Hour).UTC().Format(time.RFC3339), "label": "isolated QA"}, 201)
 	var code store.IssuedRedeemCode
 	if err := json.Unmarshal(issue.Body.Bytes(), &code); err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func TestCustomerManagementAndIssuedRedemptionIntegration(t *testing.T) {
 	start := make(chan struct{})
 	out := make(chan error, 2)
 	for _, uid := range []int64{user.ID, other.ID} {
-		go func(uid int64) { <-start; _, _, err := st.Redeem(ctx, uid, code.Code); out <- err }(uid)
+		go func(uid int64) { <-start; _, err := st.Redeem(ctx, uid, code.Code); out <- err }(uid)
 	}
 	close(start)
 	success := 0

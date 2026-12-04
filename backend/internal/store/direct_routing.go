@@ -146,7 +146,7 @@ SELECT e.public_id, COALESCE(o.public_id,''), supplier.public_id, supplier.code,
        COALESCE(o.name, e.workflow_code || ' ' || model.name), e.workflow_code, e.execution_type, e.api_model_code, e.api_version, e.workflow_code,
        e.adapter_code, e.enabled, e.health_status, e.quota_status, e.priority,
        e.min_duration_sec, e.max_duration_sec, e.resolutions, e.aspect_ratios, e.min_images, e.max_images,
-       e.supports_generated_audio, e.parameter_mapping
+       e.supports_generated_audio, e.parameter_mapping, route_policy.preferred_execution_id IS NOT NULL
 FROM supplier_executions e
 JOIN supplier_model_bindings binding ON binding.id=e.binding_id AND binding.enabled AND binding.status='active'
 JOIN suppliers supplier ON supplier.id=binding.supplier_id AND supplier.enabled
@@ -155,6 +155,8 @@ JOIN models model ON model.id=binding.model_id AND model.enabled
 JOIN carriers carrier ON carrier.id=model.carrier_id AND carrier.enabled
 LEFT JOIN supplier_offerings o ON o.id=e.legacy_offering_id
 JOIN creation_modes mode ON mode.id=e.mode_id AND mode.status='published'
+JOIN mode_model_policies route_policy ON route_policy.mode_id=e.mode_id AND route_policy.model_id=model.id AND route_policy.enabled
+  AND (route_policy.preferred_execution_id IS NULL OR route_policy.preferred_execution_id=e.id)
 WHERE mode.public_id=$1 AND model.public_id=$2 AND e.enabled AND e.health_status NOT IN ('degraded', 'unavailable')
   AND e.quota_status NOT IN ('unavailable', 'exhausted')
   AND e.execution_type IN ('api', 'workflow')
@@ -167,12 +169,13 @@ ORDER BY e.priority, e.public_id`, modeID, modelID)
 	for rows.Next() {
 		var item SupplierOffering
 		var resRaw, aspectRaw, parameterRaw []byte
+		var fixed bool
 		if err := rows.Scan(&item.ID, &item.LegacyOfferingID, &item.SupplierID, &item.SupplierCode, &item.SupplierName, &item.SupplierBaseURL, &item.SupplierAuthHeader,
 			&item.SupplierTokenConfigured,
 			&item.ModelID, &item.ModelCode, &item.ModelName, &item.CarrierName, &item.ModeID, &item.ModeCode, &item.ModeName,
 			&item.Name, &item.UpstreamWorkflowID, &item.ExecutionType, &item.APIModelCode, &item.APIVersion, &item.WorkflowCode,
 			&item.AdapterCode, &item.Enabled, &item.HealthStatus, &item.QuotaStatus, &item.Priority,
-			&item.MinDurationSec, &item.MaxDurationSec, &resRaw, &aspectRaw, &item.MinImages, &item.MaxImages, &item.SupportsGeneratedAudio, &parameterRaw); err != nil {
+			&item.MinDurationSec, &item.MaxDurationSec, &resRaw, &aspectRaw, &item.MinImages, &item.MaxImages, &item.SupportsGeneratedAudio, &parameterRaw, &fixed); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(resRaw, &item.Resolutions)
@@ -198,6 +201,9 @@ ORDER BY e.priority, e.public_id`, modeID, modelID)
 		// submit/poll endpoints are verified. Keeping it out of route selection
 		// prevents a charge that can only end in SUBMIT_UNKNOWN.
 		if item.ExecutionType == "api" && item.AdapterCode == "autodl_h3_v1" {
+			continue
+		}
+		if fixed && validateFixedExecutionCapabilities(item) != nil {
 			continue
 		}
 		items = append(items, item)
@@ -341,6 +347,10 @@ WHERE o.user_id=$1 AND o.client_request_id=$2`, userID, requestID).Scan(
 		}
 	}
 	in.DirectRouteRequest.ImageCount = in.SourceMeta.ImageCount()
+	if err := ValidateReferenceAudioShape(in.SourceMeta); err != nil {
+		return nil, err
+	}
+	in.DirectRouteRequest.ReferenceAudioCount = len(in.SourceMeta.ReferenceAudios())
 
 	// Keep the advisory lock held while routing and validating the request.
 	// A retry that arrives after the first transaction commits will therefore
@@ -355,16 +365,14 @@ WHERE o.user_id=$1 AND o.client_request_id=$2`, userID, requestID).Scan(
 		return nil, err
 	}
 	constraints := creationSourceConstraints{ModeCode: route.Mode.Code, MinImages: route.Offering.MinImages, MaxImages: route.Offering.MaxImages}
+	if err := ValidateCreationReferences(route.Mode.Code, in.Prompt, in.SourceMeta, in.GenerateAudio, ReferenceAudioCapacity(*route.Offering)); err != nil {
+		return nil, err
+	}
 	if err := validateModeInput(ctx, &routingStore, userID, constraints, in.Prompt, &in.SourceMeta); err != nil {
 		return nil, err
 	}
-	if in.SourceMeta.Audio != nil && !in.GenerateAudio {
-		return nil, errors.New("上传参考音频需要启用音频设置")
-	}
-	if in.SourceMeta.Audio != nil {
-		if err := routingStore.validateReferenceAudioSource(ctx, userID, in.SourceMeta.Audio); err != nil {
-			return nil, err
-		}
+	if err := routingStore.ValidateReferenceMediaSize(ctx, userID, *route.Offering, in.SourceMeta); err != nil {
+		return nil, err
 	}
 	if in.Preflight != nil {
 		if err := in.Preflight(ctx, &routingStore, route); err != nil {

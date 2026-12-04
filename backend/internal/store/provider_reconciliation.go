@@ -17,10 +17,12 @@ var (
 )
 
 type TaskReconciliationInput struct {
-	Action         string `json:"action"`
-	UpstreamTaskID string `json:"upstreamTaskId"`
-	Evidence       string `json:"evidence"`
-	Confirmed      bool   `json:"confirmed"`
+	Action          string                 `json:"action"`
+	UpstreamTaskID  string                 `json:"upstreamTaskId"`
+	Evidence        string                 `json:"evidence"`
+	Confirmed       bool                   `json:"confirmed"`
+	RecoveryVersion string                 `json:"recoveryVersion,omitempty"`
+	ImageDelivery   *ImageDeliveryRecovery `json:"-"`
 }
 
 func (in *TaskReconciliationInput) Validate() error {
@@ -29,6 +31,9 @@ func (in *TaskReconciliationInput) Validate() error {
 	in.Evidence = strings.TrimSpace(in.Evidence)
 	if !in.Confirmed || utf8.RuneCountInString(in.Evidence) < 10 || utf8.RuneCountInString(in.Evidence) > 1000 {
 		return ErrReconciliationInput
+	}
+	if isRecoveryAction(in.Action) {
+		return validateRecoveryInput(in)
 	}
 	if in.Action != "resume" && in.Action != "refund" {
 		return ErrReconciliationInput
@@ -62,17 +67,19 @@ func (s *Store) ReconcileTaskSubmission(ctx context.Context, actorID int64, task
 	if err := in.Validate(); err != nil {
 		return nil, err
 	}
+	if isRecoveryAction(in.Action) {
+		return s.recoverTask(ctx, actorID, taskPublicID, in)
+	}
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	var admin bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=$1 AND role='admin')`, actorID).Scan(&admin); err != nil {
+	if err := lockCustomerAdministrator(ctx, tx, actorID); err != nil {
+		if errors.Is(err, ErrCustomerForbidden) {
+			return nil, ErrReconciliationForbidden
+		}
 		return nil, err
-	}
-	if !admin {
-		return nil, ErrReconciliationForbidden
 	}
 	var taskID int64
 	var status, upstreamStatus, supplierCode, requestID, executionMode, originalReason string
@@ -138,6 +145,9 @@ ORDER BY id DESC LIMIT 1`, taskPublicID).Scan(&previous)
 		// discarded by the "not accepted" refund action.
 		if requestID != "" && executionMode != "image_api" {
 			return nil, ErrReconciliationConflict
+		}
+		if err := retainImageSpoolForCleanup(ctx, tx, taskID, in.ImageDelivery); err != nil {
+			return nil, err
 		}
 		reason := "管理员核对：供应商明确未受理，终止并退款"
 		if strings.TrimSpace(originalReason) != "" {

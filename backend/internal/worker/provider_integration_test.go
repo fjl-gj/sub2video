@@ -253,16 +253,21 @@ CREATE TRIGGER reject_provider_id BEFORE UPDATE ON generation_tasks FOR EACH ROW
 					t.Fatal(err)
 				}
 			}
-			assertRefund(t, out)
-			var failure string
-			if err := pool.QueryRow(ctx, `SELECT fail_reason FROM generation_tasks WHERE id=$1`, id).Scan(&failure); err != nil {
+			var status, state string
+			var refunds int
+			var balance float64
+			if err := pool.QueryRow(ctx, `SELECT t.status,t.upstream_status,w.balance::float8,(SELECT COUNT(*) FROM wallet_ledger WHERE ref_id=t.public_id AND type='task_refund') FROM generation_tasks t JOIN wallets w ON w.user_id=t.user_id WHERE t.id=$1`, id).Scan(&status, &state, &balance, &refunds); err != nil {
 				t.Fatal(err)
 			}
-			if upstream == "WAITING_STORAGE" && failure != "对象存储交付等待超时" {
-				t.Fatalf("storage timeout misreported: %s", failure)
+			if status != "running" || state != "EXECUTION_REVIEW" || refunds != 0 || balance != out.Balance {
+				t.Fatalf("deadline prematurely refunded: status=%s upstream=%s balance=%v refunds=%d", status, state, balance, refunds)
 			}
-			if submitCount.Load() != beforeSubmit || queryCount.Load() != beforeQuery {
-				t.Fatal("expired task should not make a provider request")
+			queries := int32(1)
+			if upstream == "WAITING_STORAGE" {
+				queries = 0 // The already-known result only needs storage delivery.
+			}
+			if submitCount.Load() != beforeSubmit || queryCount.Load() != beforeQuery+queries {
+				t.Fatal("expired task did not perform exactly one final query/delivery attempt")
 			}
 		})
 	}

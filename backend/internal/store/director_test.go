@@ -23,6 +23,7 @@ func TestDirectorDraftValidation(t *testing.T) {
 		{"bad aspect", []DirectorShot{{ID: "shot_1", AspectRatio: "16:0"}}, false},
 		{"source URL", []DirectorShot{{ID: "shot_1", SourceMeta: SourceMeta{Refs: []SourceRefItem{{Type: "upload", ID: "https://private.example/file"}}}}}, false},
 		{"reference audio out of scope", []DirectorShot{{ID: "shot_1", SourceMeta: SourceMeta{Audio: &SourceRefItem{Type: "upload", ID: "upl_audio"}}}}, false},
+		{"reference audio list out of scope", []DirectorShot{{ID: "shot_1", SourceMeta: SourceMeta{Audios: []SourceRefItem{{Type: "upload", ID: "upl_audio"}}}}}, false},
 		{"selected outside candidates", []DirectorShot{{ID: "shot_1", SelectedTaskID: "tsk_one"}}, false},
 		{"duplicate candidates", []DirectorShot{{ID: "shot_1", CandidateTaskIDs: []string{"tsk_one", "tsk_one"}}}, false},
 		{"candidate limit", []DirectorShot{{ID: "shot_1", CandidateTaskIDs: make([]string, 21)}}, false},

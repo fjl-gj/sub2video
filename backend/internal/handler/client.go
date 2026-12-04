@@ -199,6 +199,7 @@ func (h *ClientHandler) EstimateTask(c *gin.Context) {
 		Resolution      string           `json:"resolution"`
 		AspectRatio     string           `json:"aspectRatio"`
 		GenerateAudio   bool             `json:"generateAudio"`
+		Prompt          string           `json:"prompt"`
 		SourceMeta      store.SourceMeta `json:"sourceMeta"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -212,13 +213,19 @@ func (h *ClientHandler) EstimateTask(c *gin.Context) {
 	routeRequest := directRouteRequestFromJSON(req.ModeID, req.CarrierID, req.ModelID, duration, req.Resolution, req.AspectRatio, req.GenerateAudio)
 	routeRequest.SupplierTokenFallback = h.Cfg.AutoDLToken
 	routeRequest.ImageCount = req.SourceMeta.ImageCount()
+	if err := store.ValidateReferenceAudioShape(req.SourceMeta); err != nil {
+		status, code, message := clientCreationError(err)
+		response.Fail(c, status, code, message)
+		return
+	}
+	routeRequest.ReferenceAudioCount = len(req.SourceMeta.ReferenceAudios())
 	route, err := h.Store.ResolveDirectRoute(c.Request.Context(), routeRequest)
 	if err != nil {
 		status, code, message := clientCreationError(err)
 		response.Fail(c, status, code, message)
 		return
 	}
-	if err := store.ValidateCreationSourceShape(route.Mode.Code, req.SourceMeta); err != nil {
+	if err := store.ValidateCreationReferences(route.Mode.Code, req.Prompt, req.SourceMeta, req.GenerateAudio, store.ReferenceAudioCapacity(*route.Offering)); err != nil {
 		status, code, message := clientCreationError(err)
 		response.Fail(c, status, code, message)
 		return
@@ -364,6 +371,7 @@ func (h *ClientHandler) CreationOptions(c *gin.Context) {
 	response.OK(c, gin.H{
 		"durations": options.Durations, "resolutions": options.Resolutions, "aspectRatios": options.AspectRatios,
 		"supportsGeneratedAudio": options.SupportsGeneratedAudio,
+		"maxReferenceAudios":     options.MaxReferenceAudios,
 		"minImages":              options.MinImages, "maxImages": options.MaxImages,
 		"defaultDuration": options.DefaultDuration, "defaultResolution": options.DefaultResolution,
 	})
@@ -519,12 +527,17 @@ func (h *ClientHandler) Redeem(c *gin.Context) {
 		return
 	}
 	user := middleware.CurrentUser(c)
-	amount, balance, err := h.Store.Redeem(c.Request.Context(), user.ID, body.Code)
+	result, err := h.Store.Redeem(c.Request.Context(), user.ID, body.Code)
 	if err != nil {
-		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		if errors.Is(err, store.ErrRedeemUnavailable) || errors.Is(err, store.ErrRedeemLimitReached) {
+			response.Fail(c, http.StatusBadRequest, "INVALID_REDEEM_CODE", err.Error())
+		} else {
+			_ = c.Error(err)
+			response.Fail(c, http.StatusInternalServerError, "REDEEM_UNAVAILABLE", "兑换结果暂未确认，请刷新后重试")
+		}
 		return
 	}
-	response.OK(c, gin.H{"credited": amount, "wallet": gin.H{"balance": balance}})
+	response.OK(c, gin.H{"credited": result.Amount, "ledgerId": result.LedgerID, "alreadyRedeemed": result.AlreadyRedeemed, "wallet": gin.H{"balance": result.Balance}})
 }
 
 func (h *ClientHandler) ListTickets(c *gin.Context) {
@@ -556,10 +569,18 @@ func (h *ClientHandler) SaveTaskToProject(c *gin.Context) {
 	}
 	user := middleware.CurrentUser(c)
 	var req struct {
-		ProjectID string `json:"projectId"`
+		ProjectID  string    `json:"projectId"`
+		FolderPath *[]string `json:"folderPath"`
 	}
-	_ = c.ShouldBindJSON(&req)
-	item, path, err := h.Store.SaveTaskToProject(c.Request.Context(), user.ID, c.Param("id"), req.ProjectID)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", "请选择有效的目标项目和目录")
+		return
+	}
+	var targetPaths [][]string
+	if req.FolderPath != nil {
+		targetPaths = append(targetPaths, *req.FolderPath)
+	}
+	item, path, err := h.Store.SaveTaskToProject(c.Request.Context(), user.ID, c.Param("id"), req.ProjectID, targetPaths...)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			response.Fail(c, http.StatusNotFound, "NOT_FOUND", "任务不存在")

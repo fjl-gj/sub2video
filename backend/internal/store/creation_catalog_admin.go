@@ -58,7 +58,7 @@ func (s *Store) UpdateCreationMode(ctx context.Context, modeID string, name, des
 	return mode, nil
 }
 
-func (s *Store) UpsertModeModelPolicy(ctx context.Context, modeID, modelID string, enabled bool, rank int, badge string, defaultDuration int, defaultResolution string) error {
+func (s *Store) UpsertModeModelPolicy(ctx context.Context, modeID, modelID string, enabled bool, rank int, badge string, defaultDuration int, defaultResolution string, routing ...ModelRoutingSelection) error {
 	if rank < 1 {
 		rank = 1
 	}
@@ -68,30 +68,70 @@ func (s *Store) UpsertModeModelPolicy(ctx context.Context, modeID, modelID strin
 	if defaultResolution == "" {
 		defaultResolution = "768P"
 	}
-	tag, err := s.Pool.Exec(ctx, `
-INSERT INTO mode_model_policies (mode_id, model_id, enabled, recommendation_rank, display_badge, default_duration, default_resolution)
-SELECT mode.id, model.id, $3, $4, $5, $6, $7 FROM creation_modes mode, models model WHERE mode.public_id=$1 AND model.public_id=$2
-ON CONFLICT (mode_id, model_id) DO UPDATE SET enabled=EXCLUDED.enabled, recommendation_rank=EXCLUDED.recommendation_rank,
-  display_badge=EXCLUDED.display_badge, default_duration=EXCLUDED.default_duration, default_resolution=EXCLUDED.default_resolution, updated_at=NOW()`,
-		modeID, modelID, enabled, rank, badge, defaultDuration, defaultResolution)
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	// Orders hold this lock shared while selecting and freezing their route.
+	// Selection changes therefore cannot split routing and charging decisions.
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('sub2video:video-pricing'))`); err != nil {
+		return err
+	}
+	var modeInternalID, modelInternalID int64
+	if err = tx.QueryRow(ctx, `SELECT mode.id,model.id FROM creation_modes mode,models model WHERE mode.public_id=$1 AND model.public_id=$2`, modeID, modelID).Scan(&modeInternalID, &modelInternalID); errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	var preferred *int64
+	var revision int64
+	err = tx.QueryRow(ctx, `SELECT preferred_execution_id,revision FROM mode_model_policies WHERE mode_id=$1 AND model_id=$2 FOR UPDATE`, modeInternalID, modelInternalID).Scan(&preferred, &revision)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if len(routing) > 0 {
+		selection := routing[0]
+		if selection.ExpectedRevision != revision {
+			return ErrModelRoutingConflict
+		}
+		preferred = nil
+		if selection.PreferredExecutionID != nil {
+			scoped := *s
+			scoped.routeTx = tx
+			chosen, err := scoped.validatePreferredExecution(ctx, modeID, modelID, *selection.PreferredExecutionID, selection.SupplierTokenFallback, defaultDuration, defaultResolution)
+			if err != nil {
+				return err
+			}
+			preferred = &chosen
+		}
+	}
+	tag, err := tx.Exec(ctx, `
+INSERT INTO mode_model_policies (mode_id,model_id,enabled,recommendation_rank,display_badge,default_duration,default_resolution,preferred_execution_id)
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+ON CONFLICT (mode_id,model_id) DO UPDATE SET enabled=EXCLUDED.enabled,recommendation_rank=EXCLUDED.recommendation_rank,
+display_badge=EXCLUDED.display_badge,default_duration=EXCLUDED.default_duration,default_resolution=EXCLUDED.default_resolution,
+preferred_execution_id=EXCLUDED.preferred_execution_id,revision=mode_model_policies.revision+1,updated_at=NOW()`,
+		modeInternalID, modelInternalID, enabled, rank, badge, defaultDuration, defaultResolution, preferred)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
 	}
-	return nil
+	return tx.Commit(ctx)
 }
 
 func (s *Store) ListModelConfigurations(ctx context.Context) ([]ModelConfiguration, error) {
 	rows, err := s.Pool.Query(ctx, `
 SELECT model.public_id, model.code, model.name, carrier.public_id, carrier.name,
        mode.public_id, mode.name, policy.enabled, policy.recommendation_rank,
-       policy.display_badge, policy.default_duration, policy.default_resolution
+	       policy.display_badge, policy.default_duration, policy.default_resolution,preferred.public_id,policy.revision
 FROM mode_model_policies policy
 JOIN models model ON model.id=policy.model_id
 JOIN carriers carrier ON carrier.id=model.carrier_id
 JOIN creation_modes mode ON mode.id=policy.mode_id
+LEFT JOIN supplier_executions preferred ON preferred.id=policy.preferred_execution_id
 ORDER BY carrier.sort_order, model.sort_order, mode.sort_order, policy.recommendation_rank`)
 	if err != nil {
 		return nil, err
@@ -102,7 +142,7 @@ ORDER BY carrier.sort_order, model.sort_order, mode.sort_order, policy.recommend
 		var item ModelConfiguration
 		if err := rows.Scan(&item.ModelID, &item.ModelCode, &item.ModelName, &item.CarrierID, &item.CarrierName,
 			&item.WorkflowID, &item.WorkflowName, &item.Enabled, &item.RecommendationRank,
-			&item.DisplayBadge, &item.DefaultDuration, &item.DefaultResolution); err != nil {
+			&item.DisplayBadge, &item.DefaultDuration, &item.DefaultResolution, &item.PreferredExecutionID, &item.Revision); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -178,6 +218,17 @@ func (s *Store) CreateSupplierOffering(ctx context.Context, in SupplierOffering)
 	}
 	if in.MaxDurationSec < in.MinDurationSec {
 		return nil, errors.New("最大时长不能小于最小时长")
+	}
+	if knownH3Workflow(in.WorkflowCode) {
+		mode, err := s.getCreationMode(ctx, in.ModeID)
+		if err != nil {
+			return nil, err
+		}
+		in.ModeCode = mode.Code
+		if err := validateFixedExecutionCapabilities(in); err != nil {
+			return nil, err
+		}
+		in.UpstreamWorkflowID = in.WorkflowCode
 	}
 	resRaw, _ := json.Marshal(in.Resolutions)
 	aspectRaw, _ := json.Marshal(in.AspectRatios)
@@ -302,6 +353,11 @@ func (s *Store) UpdateSupplierOffering(ctx context.Context, offeringID string, i
 		current.AspectRatios = in.AspectRatios
 	}
 	current.Enabled, current.Priority, current.MinImages, current.MaxImages, current.SupportsGeneratedAudio = in.Enabled, in.Priority, in.MinImages, in.MaxImages, in.SupportsGeneratedAudio
+	if knownH3Workflow(current.WorkflowCode) {
+		if err := validateFixedExecutionCapabilities(*current); err != nil {
+			return nil, err
+		}
+	}
 	resRaw, _ := json.Marshal(current.Resolutions)
 	aspectRaw, _ := json.Marshal(current.AspectRatios)
 	legacyID := current.LegacyOfferingID

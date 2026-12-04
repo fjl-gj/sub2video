@@ -585,7 +585,15 @@ func AssetStoragePath(root, projectID, assetID, fileName string) string {
 	return filepath.Join(root, "projects", projectID, fmt.Sprintf("%s%s", assetID, ext))
 }
 
-func (s *Store) SaveTaskToProject(ctx context.Context, userID int64, taskID, projectID string) (*FsItem, []string, error) {
+func (s *Store) SaveTaskToProject(ctx context.Context, userID int64, taskID, projectID string, targetPaths ...[]string) (*FsItem, []string, error) {
+	if len(targetPaths) > 1 {
+		return nil, nil, ErrFolderInput
+	}
+	if len(targetPaths) == 1 {
+		if err := validateFolderPath(targetPaths[0]); err != nil {
+			return nil, nil, err
+		}
+	}
 	if projectID == "" {
 		var err error
 		projectID, err = s.ResolveCurrentProjectID(ctx, userID)
@@ -686,6 +694,9 @@ FROM generation_tasks WHERE public_id=$1 AND user_id=$2 AND trashed_at IS NULL A
 		item.Type, item.MimeType, item.Meta = "image", r.MimeType, fmt.Sprintf("%d×%d", r.Width, r.Height)
 		item.SizeBytes, item.Size = r.SizeBytes, FormatBytesPublic(r.SizeBytes)
 		path = []string{"资产", "素材"}
+	}
+	if len(targetPaths) == 1 {
+		path = append([]string{}, targetPaths[0]...)
 	}
 	var raw []byte
 	var trashedAt *time.Time

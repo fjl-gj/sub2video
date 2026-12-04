@@ -144,7 +144,10 @@ func TestImageSubmissionFenceRefundAndAssetPersistenceIntegration(t *testing.T) 
 	if _, _, _, err = env.store.CancelTask(env.ctx, u.ID, task.ID); err == nil {
 		t.Fatal("in-flight image cancelled by creator")
 	}
-	if _, _, err = env.store.AdminCancelTask(env.ctx, task.ID); err == nil {
+	if _, err = env.pool.Exec(env.ctx, `UPDATE users SET role='admin' WHERE id=$1`, u.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = env.store.AdminCancelTask(env.ctx, u.ID, task.ID); err == nil {
 		t.Fatal("in-flight image cancelled by administrator")
 	}
 	if _, err = env.pool.Exec(env.ctx, `UPDATE generation_tasks SET claim_expires_at=NOW()-INTERVAL '1 second' WHERE public_id=$1`, task.ID); err != nil {

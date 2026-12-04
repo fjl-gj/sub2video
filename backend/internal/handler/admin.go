@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -698,7 +699,8 @@ func (h *AdminHandler) ListModelConfigurations(c *gin.Context) {
 			"workflowId": item.WorkflowID, "workflowName": item.WorkflowName,
 			"enabled": item.Enabled, "recommendationRank": item.RecommendationRank,
 			"displayBadge": item.DisplayBadge, "defaultDuration": item.DefaultDuration,
-			"defaultResolution": item.DefaultResolution,
+			"defaultResolution":    item.DefaultResolution,
+			"preferredExecutionId": item.PreferredExecutionID, "revision": item.Revision,
 		})
 	}
 	response.OK(c, gin.H{"items": out})
@@ -706,23 +708,75 @@ func (h *AdminHandler) ListModelConfigurations(c *gin.Context) {
 
 func (h *AdminHandler) UpsertModelConfiguration(c *gin.Context) {
 	var req struct {
-		ModelID            string `json:"modelId" binding:"required"`
-		WorkflowID         string `json:"workflowId" binding:"required"`
-		Enabled            bool   `json:"enabled"`
-		RecommendationRank int    `json:"recommendationRank"`
-		DisplayBadge       string `json:"displayBadge"`
-		DefaultDuration    int    `json:"defaultDuration"`
-		DefaultResolution  string `json:"defaultResolution"`
+		ModelID              string          `json:"modelId" binding:"required"`
+		WorkflowID           string          `json:"workflowId" binding:"required"`
+		Enabled              *bool           `json:"enabled"`
+		RecommendationRank   *int            `json:"recommendationRank"`
+		DisplayBadge         *string         `json:"displayBadge"`
+		DefaultDuration      *int            `json:"defaultDuration"`
+		DefaultResolution    *string         `json:"defaultResolution"`
+		PreferredExecutionID json.RawMessage `json:"preferredExecutionId"`
+		ExpectedRevision     *int64          `json:"expectedRevision"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
 	}
-	if err := h.Store.UpsertModeModelPolicy(c.Request.Context(), req.WorkflowID, req.ModelID, req.Enabled, req.RecommendationRank, req.DisplayBadge, req.DefaultDuration, req.DefaultResolution); err != nil {
+	current := store.ModelConfiguration{Enabled: true, RecommendationRank: 1, DefaultDuration: 5, DefaultResolution: "768P"}
+	items, err := h.Store.ListModelConfigurations(c.Request.Context())
+	if err != nil {
+		response.Fail(c, http.StatusInternalServerError, "INTERNAL", "工作流设置暂时无法读取")
+		return
+	}
+	for _, item := range items {
+		if item.ModelID == req.ModelID && item.WorkflowID == req.WorkflowID {
+			current = item
+			break
+		}
+	}
+	if req.Enabled != nil {
+		current.Enabled = *req.Enabled
+	}
+	if req.RecommendationRank != nil {
+		current.RecommendationRank = *req.RecommendationRank
+	}
+	if req.DisplayBadge != nil {
+		current.DisplayBadge = *req.DisplayBadge
+	}
+	if req.DefaultDuration != nil {
+		current.DefaultDuration = *req.DefaultDuration
+	}
+	if req.DefaultResolution != nil {
+		current.DefaultResolution = *req.DefaultResolution
+	}
+	var selection []store.ModelRoutingSelection
+	if req.PreferredExecutionID != nil {
+		var preferred *string
+		if err := json.Unmarshal(req.PreferredExecutionID, &preferred); err != nil || preferred != nil && strings.TrimSpace(*preferred) == "" || req.ExpectedRevision == nil || *req.ExpectedRevision < 0 {
+			response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", "请选择有效工作流并重新读取当前配置版本")
+			return
+		}
+		selection = append(selection, store.ModelRoutingSelection{PreferredExecutionID: preferred, ExpectedRevision: *req.ExpectedRevision, SupplierTokenFallback: h.Cfg.AutoDLToken})
+	}
+	if err := h.Store.UpsertModeModelPolicy(c.Request.Context(), req.WorkflowID, req.ModelID, current.Enabled, current.RecommendationRank, current.DisplayBadge, current.DefaultDuration, current.DefaultResolution, selection...); err != nil {
+		if errors.Is(err, store.ErrModelRoutingConflict) {
+			response.Fail(c, http.StatusConflict, "MODEL_CONFIGURATION_CONFLICT", err.Error())
+			return
+		}
 		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
 		return
 	}
-	h.audit(c, "model_configuration.upsert", "model", req.ModelID, gin.H{"workflowId": req.WorkflowID, "enabled": req.Enabled, "recommendationRank": req.RecommendationRank})
+	audit := gin.H{"workflowId": req.WorkflowID, "enabled": current.Enabled, "recommendationRank": current.RecommendationRank}
+	if len(selection) > 0 {
+		audit["preferredExecutionId"] = selection[0].PreferredExecutionID
+		audit["expectedRevision"] = selection[0].ExpectedRevision
+		audit["revision"] = selection[0].ExpectedRevision + 1
+		audit["routingMode"] = "auto"
+		if selection[0].PreferredExecutionID != nil {
+			audit["routingMode"] = "fixed"
+		}
+	}
+	h.audit(c, "model_configuration.upsert", "model", req.ModelID, audit)
 	response.OK(c, gin.H{"ok": true})
 }
 
@@ -972,9 +1026,10 @@ func (h *AdminHandler) ListTasks(c *gin.Context) {
 			"durationSec": t.DurationSec, "cost": t.Cost,
 			"user": t.UserName, "userEmail": t.UserEmail,
 			"provider": provider, "upstreamTaskId": t.UpstreamTaskID, "upstreamStatus": t.UpstreamStatus,
-			"failReason": t.FailReason,
-			"time":       t.CreatedAt.Local().Format("01-02 15:04"),
-			"updatedAt":  t.UpdatedAt,
+			"reviewRequired": t.ReviewRequired,
+			"failReason":     t.FailReason,
+			"time":           t.CreatedAt.Local().Format("01-02 15:04"),
+			"updatedAt":      t.UpdatedAt,
 		})
 	}
 	if page < 1 {
@@ -1017,12 +1072,21 @@ func (h *AdminHandler) GetTask(c *gin.Context) {
 }
 
 func (h *AdminHandler) CancelTask(c *gin.Context) {
-	task, refund, err := h.Store.AdminCancelTask(c.Request.Context(), c.Param("id"))
+	task, refund, err := h.Store.AdminCancelTask(c.Request.Context(), middleware.CurrentUserID(c), c.Param("id"))
 	if err != nil {
-		response.Fail(c, http.StatusBadRequest, "BAD_REQUEST", err.Error())
+		switch {
+		case errors.Is(err, store.ErrReconciliationForbidden):
+			response.Fail(c, http.StatusForbidden, "FORBIDDEN", err.Error())
+		case errors.Is(err, store.ErrNotFound):
+			response.Fail(c, http.StatusNotFound, "NOT_FOUND", "任务不存在")
+		case errors.Is(err, store.ErrAdminTaskCancellation):
+			response.Fail(c, http.StatusConflict, "TASK_STATE_CHANGED", err.Error())
+		default:
+			_ = c.Error(err)
+			response.Fail(c, http.StatusInternalServerError, "CANCEL_UNAVAILABLE", "取消结果暂未确认，请刷新任务核对后重试")
+		}
 		return
 	}
-	h.audit(c, "task.cancel_refund", "task", task.ID, gin.H{"refund": refund})
 	response.OK(c, gin.H{"task": gin.H{"id": task.ID, "status": task.Status}, "refund": refund})
 }
 
