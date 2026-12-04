@@ -65,6 +65,13 @@ Snapshot updates require an explicit reviewable change.
 
 ## Repository Safety
 
+- On Windows, reuse `frontend-react/playwright.config.ts` for system Chrome tests.
+  Standalone Chrome automation must also disable `AutofillAiWalletPrivatePasses`
+  and `AutofillAmbientAutofill` in one merged `--disable-features` switch while
+  preserving the installed Playwright defaults. Chrome's startup password probe
+  can otherwise lock the local Windows account. When upgrading Playwright,
+  synchronize the copied default list in that config and verify the launch args.
+
 - Keep mock data deterministic.
 - Do not add secrets, credentials, generated build output, or logs.
 - Keep changes scoped to the Sub2Video project.

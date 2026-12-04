@@ -16,6 +16,15 @@ baseline and do not override this revision.
   borders and restrained shadows. The component refinement below adds a faint
   lilac secondary tone and original illustration colors. Real media supplies the visual focus; no demo
   charts, decorative metrics or invented customer media. Dark mode remains optional.
+- Invitation beta uses existing surfaces: administrator **客户 → 邀请管理** and
+  creator **钱包 → 邀请好友**. Do not add invitation sidebar routes. The dialog
+  keeps its heading/footer visible with one scrollable body, including short
+  phones. Registration accepts a shared `#invite=...` fragment or manual code;
+  public settings decide whether the field is required. The registration master
+  switch remains independent. Show raw codes only in the successful creation
+  view, with copy/manual selection and a reminder before leaving it. Lists use
+  masked codes; personal usage records show masked email. An uncertain creation
+  result requires a successful list refresh before another create attempt.
 - Desktop: 240px sidebar, 64px collapsed rail with centered 40px controls,
   44px expanded navigation rows and a 56px header. Persist desktop collapse in
   localStorage. The header has left breadcrumbs and a right account menu; do
@@ -44,7 +53,8 @@ baseline and do not override this revision.
   generation parameters when needed. Phones use compact media controls and a
   bottom panel. Generated updates preserve node position and current viewport.
   Use the existing font, color and control recipes. Do not add AI-Story, audio
-  configuration or character mapping placeholders in this release.
+  configuration placeholders in this release. The authorized AI-Video role
+  mapping below is a working project feature, not an AI-Story entry.
   Keep a visible 项目资产 action beside the project selector, opening a small
   current-project panel with explicit canvas/reference actions. Each image has
   persistent save/view-asset and download controls. Asset imports retain their real source project
@@ -72,6 +82,18 @@ baseline and do not override this revision.
   its asset identity even when the source task is unavailable. The compact asset
   panel distinguishes 已存资产 from the current project's 生成记录, including
   unsaved image/video outputs. Do not render video assets as image placeholders.
+  Browse saved image/video assets by their existing folder paths, with immediate
+  subfolders and a breadcrumb back to the project root. Start at their common
+  folder, or reveal the folder containing an explicitly highlighted asset.
+  Keep scrolling on an outer viewport and natural-height cards in an inner grid;
+  many files must never compress the thumbnails or hide filenames/actions.
+  Thumbnails show the whole image with contain sizing and open a large preview.
+  Preview/cancel only change local display state; add/locate, duplicate and
+  use-as-reference remain separate explicit actions. These actions and placing
+  generation records keep the project asset panel open for consecutive choices,
+  preserving its current folder, scroll position or history page. Explicit close
+  controls still collapse it. Preserve readable two-line
+  filenames, image/video playback and focus on returning from the preview.
   Image-to-video creation keeps its original project and source node, waits for
   the canvas save chain before navigation, and returns to that canvas after
   successful submission. Provenance and versions are selected-object details;
@@ -128,9 +150,58 @@ baseline and do not override this revision.
   the next empty reference slot; it never launches a file picker or uploads.
   Keep separate, adjacent `从资产选择` and `从本地上传` actions for the current
   slot, both available for filling or replacing an image. The empty preview is
-  a noninteractive slot placeholder. Local selection keeps the existing single-slot
+  a noninteractive slot placeholder. Asset selection temporarily replaces the
+  preview; choosing or cancelling returns to the same selected slot so creators
+  can continue adding images. Local selection keeps the existing single-slot
   replacement contract and stays in the draft until generation is confirmed;
   the composer's separate batch attachment input retains its multi-file contract.
+- Video multi-image modes expose up to three reference audios according to the
+  current model options. Show each file with its independent `<Audio 1>` through
+  `<Audio 3>` label; subject and speaker IDs do not determine these file numbers.
+  Support adding, replacing and removing files without uploading until final
+  generation confirmation. Removal invalidates references to that file and
+  adjusts later references with their original files. Check native `<Picture N>`
+  and `<Audio N>` references as well as local mention syntax before estimating
+  and submitting; missing or malformed inputs must not create a charge. Reference
+  images and audios share the existing 50 MiB inline-media budget. Phone creation
+  preferences use the shared centered dialog with a fixed heading and scrollable
+  settings body, so adding files cannot push the panel outside the viewport.
+  Turning generated audio off retains draft files and prompt text; turning it
+  back on restores their use. Inactive files are excluded from outgoing requests.
+  Missing/removed audio references offer explicit recovery beside the error:
+  map to a current recording or convert a supported six-section voice definition
+  to model-generated speech, preview the complete result, then apply. Preserve
+  dialogue and image/subject/speaker identities; refuse ambiguous soundtrack or
+  mixed-purpose conversion. Never revive a removed reference by its number alone.
+  The recovery dialog keeps heading/actions fixed and one scrollable body on
+  phones. A changed draft/source disables applying an old preview. Role previews
+  must report removed audio references instead of presenting a false success.
+- AI-Video multi-image creation exposes a compact 角色对应 action beside the H3
+  prompt editor. Phones use its labelled people icon to preserve the existing
+  composer height across mode changes. Its dialog has fixed heading/actions and
+  one scroll owner, with role/material, first-speaker order and prompt-preview
+  tabs. Project profiles save stable role identities, visual/voice descriptions
+  and optional owned media sources with an independent server revision.
+  Per-generation Subject/Picture/Audio/S ordinals remain independent. Creators
+  explicitly assign subjects and first-vocal order for the whole target video;
+  never infer identity from filenames or lock a character to S1 across videos.
+  Multiple roles may share a picture and one role may use several pictures.
+  Native generated voice descriptions do not require an audio file. Reference
+  audios remain optional uploads and keep their existing independent order.
+  Preview and cancellation do not upload or rewrite the draft. Saving project
+  roles explicitly uploads selected local references; retain confirmed upload
+  identities across refresh so later generation reuses them. Only confirmed
+  preview application changes the prompt. Keep original dialogue and unrelated
+  subjects; ambiguous definitions/speakers require manual correction. Changes
+  to attachments or a previously confirmed prompt require fresh confirmation.
+  Server conflicts and unknown saves require rereading, not automatic replay.
+- Task delivery's save-to-assets dialog selects a project and an existing
+  directory through breadcrumbs and folder entries. Project changes reset the
+  directory; pending, failed and stale directory reads cannot be saved. The
+  project root is a browsing location, not a file destination in the current
+  asset model. Saving creates a directory record for the already persisted
+  object; repeating a save returns the first saved location instead of moving
+  or copying the video.
 - Both portal account menus open 个人资料 within their own authenticated portal.
   Use the standard 640px single-column form: account ID, email and registration
   date are read-only; nickname is editable and synchronizes with the account menu.
@@ -185,6 +256,21 @@ baseline and do not override this revision.
   clipboard, IME and resizing; color markers never change glyph metrics. The
   decorative highlight layer is hidden from assistive technology and disabled
   in forced-color mode, which restores native text and selection colors.
+  Multi-image video creation exposes a `六段规范` action beside prompt expansion,
+  without changing the mode/material/output toolbar's geometry.
+  Its H3 full-reference editor uses the fixed six sections: `subject_definitions`,
+  `summary`, `retention_analysis`, `detailed_description`, `overall_soundscape`, and
+  `non_diegetic_music`. Keep separate field labels, full-text import and a merged
+  submission preview. Editing stays buffered until explicit application; cancel
+  leaves the original draft untouched. Plain text, malformed imports and dialogue
+  must never be silently discarded. Show the actual attached image/audio order and
+  filenames. Mapping a global picture number to a current attachment requires a
+  preview and confirmation; preserve subject, speaker and dialogue identities.
+  Explain that H3 can generate sound without an uploaded reference audio file;
+  `<Audio N>` denotes a real optional reference file, not a generated voice ID.
+  Reuse the current draft/prompt and submission contract. The modal keeps its
+  heading and actions fixed, with one scroll owner for its body on desktop and
+  phones; importing, mapping and previewing never upload, estimate or generate.
   During IME composition, show the native input and restore highlighting after
   composition ends so pre-edit text and its native decoration remain visible.
   Templates occupy their own row below the composer; recent tasks are omitted here.
@@ -220,9 +306,22 @@ baseline and do not override this revision.
   pagination; the surrounding workspace does not add a second scrollbar. Cards use
   four columns from 1280px, two from 768px and one below 768px. New filters/pages
   reset result scroll only when the replacement arrives; background refresh preserves
-  the current position. Task detail gives the real player priority and a compact
-  parameter sidebar. Long task prompts show a six-line preview without an inner
-  scrollbar. Only its explicit upper-right expand action opens a read-only prompt
+  the current position. Same-selection refresh failures keep cached cards and show
+  a retryable alert outside the scrolling results; only an initial load failure
+  replaces the results. Cancel obsolete task queries on selection/navigation changes.
+  Signed media URL renewal must preserve the loaded resource and player position
+  while its current URL remains usable; actual resource changes, media errors and
+  approaching expiry select the newest complete signed URL. Task detail gives the
+  real player priority and a compact parameter sidebar.
+  Task detail uses matching result and parameter cards, with equal desktop top
+  and bottom edges. Keep type/status, the contained player, progress and actions
+  inside the result card. Both cards share their heading/padding recipe; narrow
+  screens stack them at natural heights. New structured H3 video prompts use a
+  deterministic mode-and-duration task name rather than a raw field prefix.
+  Existing detail titles only receive that display fallback when they match a
+  known historical prompt truncation; preserve custom names and original data.
+  Long task prompts show a six-line preview without an inner scrollbar. Only its
+  explicit upper-right expand action opens a read-only prompt
   dialog; clicking the preview itself does not open it. Keep the dialog heading
   and close control fixed while its focusable text body owns vertical scrolling,
   preserving the full original text, line breaks and long tokens without horizontal
@@ -241,9 +340,43 @@ baseline and do not override this revision.
 - Administration keeps three navigation entries. Supplier details and platform
   configuration stay in context; customer and task actions replace content inside
   one dialog, without stacking dialogs and dark backdrops.
+  Task detail shows selected execution identifiers, cost/refund facts and recent
+  execution events instead of raw provider snapshots. Running tasks refresh every
+  five seconds; pause polling while an operator fills in a recovery action.
+  Manual refresh remains available. Recovery actions come from the server and
+  require evidence, confirmation and the current recovery version; a conflict
+  requires explicitly rereading the task before resubmission. Recovering an
+  already refunded task clearly states that delivery will not recharge it.
+  Mark active tasks requiring manual reconciliation as 待核对 in list/detail and
+  provide the matching server filter; historical refunded failures keep their
+  original status. Opening a recovery form freezes its task snapshot. Background
+  reads cannot erase the draft; failed/conflicting reads retain it and block
+  resubmission until an explicit successful reread.
+  Customer ledger replaces customer detail within the same dialog and exposes
+  balances and related task identifiers. Redeem-code management is a contextual
+  entry on Customers: masked code list, status filter, paginated use history and
+  confirmed revocation. Keep already credited balances and use history visible.
+  Code issuance uses a server-owned receipt and revision for each administrator.
+  Keep safe request metadata in browser storage before sending and coordinate
+  tabs; bind delayed actions to the original login session. Closing, reloading
+  or switching devices cannot silently bypass an unconfirmed issuance. Show
+  the exact issuance receipt in the same dialog. Confirm saving after receiving
+  the full code; when its receipt is unknown, reread that request and stop it
+  before issuing again. A successful list refresh alone never releases a request.
+  Only a successful server confirmation or stop releases the local guard. A
+  stop also prevents a delayed original request from issuing later. Keep full
+  codes only in the original successful result, never in persisted metadata.
   Suppliers expose 图片配置 directly; it opens the image tab of the same
   configuration dialog. Model rows have a visible 设置 menu for model/pricing
-  and enablement. Both task portals expose 全部 / AI-Image / AI-Video with
+  and enablement. Suppliers also expose 工作流设置: choose automatic cost-based
+  routing or an existing fixed execution per model/mode, with its actual workflow
+  code, supplier and capabilities visible only in management. Use one dialog;
+  its heading/close action remain fixed while the body scrolls on short phones.
+  Failed saves retain the selection; version conflicts require explicit rereading
+  before another save. Reload both policy and executions before replacing a draft.
+  New AutoDL H3 multi-image executions offer named U08/U24/U30 templates, copy
+  capability defaults only, remain disabled, and never invent procurement costs.
+  Both task portals expose 全部 / AI-Image / AI-Video with
   matching server filters and type badges. Type and page change atomically;
   retained results stay inert until the replacement arrives.
   Customer pagination and search also retain the previous table and scroll
@@ -292,6 +425,9 @@ baseline and do not override this revision.
   capabilities; do not imply that its models or agents are available here.
 - Public registration/recovery follow loaded runtime settings. Disabled email
   recovery must state that clearly. Never claim SMTP delivery from UI Mock tests.
+  Reset-password forms validate the 72-byte UTF-8 password limit before sending.
+  Temporary reset failures preserve the entered values and the link for retry;
+  an expired, used or unversioned legacy link explicitly requires a new link.
 - Tokens: `src/styles/theme.css`; primitives: `src/components/ui`; shared shell:
   `src/components`; domain behavior: `src/features`. Business recipes do not use
   `@apply`. Existing ownership, truthful states and accessibility rules still apply.
