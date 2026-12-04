@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +14,22 @@ import (
 const ContextUserID = "userID"
 const ContextUser = "user"
 
+// queryTokenMediaPaths restricts ?access_token= query authentication strictly
+// to read-only binary media endpoints needed by legacy <img/video> tags.
+var queryTokenMediaPaths = map[string]bool{
+	"/api/v1/client/uploads/:id":                 true,
+	"/api/v1/client/assets/:assetId":             true,
+	"/api/v1/client/projects/:id/files/:fileId":  true,
+	"/api/v1/client/images/tasks/:id/result":     true,
+	"/api/v1/admin/tasks/:id/image":              true,
+}
+
+// AllowsQueryAccessToken reports whether the matched route may authenticate
+// with an access_token query parameter.
+func AllowsQueryAccessToken(method, fullPath string) bool {
+	return method == http.MethodGet && queryTokenMediaPaths[fullPath]
+}
+
 func JWTAuth(authSvc *auth.Service, st *store.Store) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := ""
@@ -23,7 +40,7 @@ func JWTAuth(authSvc *auth.Service, st *store.Store) gin.HandlerFunc {
 				token = strings.TrimSpace(parts[1])
 			}
 		}
-		if token == "" {
+		if token == "" && AllowsQueryAccessToken(c.Request.Method, c.FullPath()) {
 			token = strings.TrimSpace(c.Query("access_token"))
 		}
 		if token == "" {

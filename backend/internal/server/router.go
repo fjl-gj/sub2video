@@ -16,7 +16,7 @@ import (
 func NewRouter(cfg config.Config, st *store.Store, authSvc *auth.Service, mailSvc *mail.Service) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.Recovery())
-	r.Use(gin.Logger())
+	r.Use(sanitizedLogger())
 	r.Use(cors(cfg.CORSOrigins()))
 	r.MaxMultipartMemory = 16 << 20
 
@@ -30,17 +30,27 @@ func NewRouter(cfg config.Config, st *store.Store, authSvc *auth.Service, mailSv
 	projectH := &handler.ProjectHandler{Store: st, UploadDir: cfg.UploadDir, Cfg: cfg}
 	adminH := &handler.AdminHandler{Store: st, Cfg: cfg, Mail: mailSvc}
 
+	var rateCounter middleware.RateCounter
+	if mailSvc != nil && mailSvc.Redis != nil {
+		rateCounter = middleware.NewRedisRateCounter(mailSvc.Redis)
+	}
+	rlLogin := middleware.RateLimitByIP(rateCounter, "auth_login", 30, time.Minute)
+	rlRegister := middleware.RateLimitByIP(rateCounter, "auth_register", 15, time.Minute)
+	rlRecovery := middleware.RateLimitByIP(rateCounter, "auth_recovery", 15, time.Minute)
+	rlRedeem := middleware.RateLimitByUser(rateCounter, "wallet_redeem", 20, time.Minute)
+	rlEstimate := middleware.RateLimitByUser(rateCounter, "task_estimate", 90, time.Minute)
+
 	v1 := r.Group("/api/v1")
 	{
 		a := v1.Group("/auth")
 		{
-			a.POST("/register", authH.Register)
-			a.POST("/login", authH.Login)
+			a.POST("/register", rlRegister, authH.Register)
+			a.POST("/login", rlLogin, authH.Login)
 			a.POST("/refresh", authH.Refresh)
 			a.POST("/logout", authH.Logout)
-			a.POST("/send-verify-code", authH.SendVerifyCode)
-			a.POST("/forgot-password", authH.ForgotPassword)
-			a.POST("/reset-password", authH.ResetPassword)
+			a.POST("/send-verify-code", rlRecovery, authH.SendVerifyCode)
+			a.POST("/forgot-password", rlRecovery, authH.ForgotPassword)
+			a.POST("/reset-password", rlRecovery, authH.ResetPassword)
 		}
 		v1.GET("/settings/public", authH.PublicSettings)
 
@@ -56,7 +66,7 @@ func NewRouter(cfg config.Config, st *store.Store, authSvc *auth.Service, mailSv
 				client.GET("/create/catalog", clientH.CreationCatalog)
 				client.GET("/create/options", clientH.CreationOptions)
 				client.GET("/images/catalog", clientH.ImageCatalog)
-				client.POST("/images/estimate", clientH.EstimateImage)
+				client.POST("/images/estimate", rlEstimate, clientH.EstimateImage)
 				client.POST("/images/tasks", clientH.CreateImage)
 				client.GET("/images/tasks", clientH.ListImages)
 				client.GET("/images/tasks/:id", clientH.GetImage)
@@ -96,7 +106,7 @@ func NewRouter(cfg config.Config, st *store.Store, authSvc *auth.Service, mailSv
 				// Keep the path for deployed clients, but fail explicitly so new
 				// clients cannot accidentally re-enter the legacy billing flow.
 				client.POST("/tasks/quote", clientH.LegacyQuoteTask)
-				client.POST("/tasks/estimate", clientH.EstimateTask)
+				client.POST("/tasks/estimate", rlEstimate, clientH.EstimateTask)
 				client.POST("/tasks", clientH.CreateTask)
 				client.GET("/tasks", clientH.ListTasks)
 				client.GET("/tasks/:id", clientH.GetTask)
@@ -107,7 +117,7 @@ func NewRouter(cfg config.Config, st *store.Store, authSvc *auth.Service, mailSv
 				client.POST("/tasks/:id/save-to-project", clientH.SaveTaskToProject)
 				client.GET("/wallet", clientH.Wallet)
 				client.GET("/wallet/transactions", clientH.WalletTransactions)
-				client.POST("/wallet/redeem", clientH.Redeem)
+				client.POST("/wallet/redeem", rlRedeem, clientH.Redeem)
 				client.GET("/invitations", clientH.ListInvitations)
 				client.POST("/invitations", clientH.CreateInvitation)
 				client.POST("/invitations/:id/revoke", clientH.RevokeInvitation)
