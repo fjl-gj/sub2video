@@ -14,6 +14,9 @@ var ErrAuthStateChanged = errors.New("authentication state changed")
 
 type Store struct {
 	Pool *pgxpool.Pool
+	// AuthCache optionally caches non-secret user identity state for JWT
+	// authentication lookups with short TTL and write-through invalidation.
+	AuthCache UserAuthCache
 	// A submission-scoped copy routes and validates materials/configuration
 	// through its transaction. Never set this on the shared Store used by
 	// handlers or workers; nested pool reads can exhaust the connection pool.
@@ -125,6 +128,30 @@ func (s *Store) GetUserByID(ctx context.Context, id int64) (*User, error) {
 SELECT id, public_id, email, password_hash, display_name, role, status, token_version, email_verified_at, created_at, updated_at
 FROM users WHERE id = $1 AND deleted_at IS NULL`, id)
 	return scanUser(row)
+}
+
+// GetUserForAuthByID resolves user identity for JWT middleware, using AuthCache
+// when configured. Returned cached users intentionally omit PasswordHash.
+func (s *Store) GetUserForAuthByID(ctx context.Context, id int64) (*User, error) {
+	if s.AuthCache != nil {
+		if cached, ok := s.AuthCache.Get(ctx, id); ok {
+			return cached, nil
+		}
+	}
+	user, err := s.GetUserByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if s.AuthCache != nil {
+		s.AuthCache.Set(ctx, user)
+	}
+	return user, nil
+}
+
+func (s *Store) InvalidateUserAuthCache(ctx context.Context, userID int64) {
+	if s.AuthCache != nil && userID > 0 {
+		s.AuthCache.Invalidate(ctx, userID)
+	}
 }
 
 func scanUser(row pgx.Row) (*User, error) {
@@ -250,11 +277,17 @@ WHERE token_hash = $1 AND revoked_at IS NULL AND expires_at > NOW()`, tokenHash)
 
 func (s *Store) BumpTokenVersion(ctx context.Context, userID int64) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE users SET token_version = token_version + 1, updated_at = NOW() WHERE id = $1`, userID)
+	if err == nil {
+		s.InvalidateUserAuthCache(ctx, userID)
+	}
 	return err
 }
 
 func (s *Store) MarkEmailVerified(ctx context.Context, userID int64) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE users SET email_verified_at = COALESCE(email_verified_at, NOW()), updated_at = NOW() WHERE id = $1`, userID)
+	if err == nil {
+		s.InvalidateUserAuthCache(ctx, userID)
+	}
 	return err
 }
 
@@ -286,7 +319,11 @@ WHERE id=$2 AND deleted_at IS NULL AND ($3::integer IS NULL OR token_version=$3)
 	if _, err := tx.Exec(ctx, `UPDATE refresh_tokens SET revoked_at=NOW() WHERE user_id=$1 AND revoked_at IS NULL`, userID); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.InvalidateUserAuthCache(ctx, userID)
+	return nil
 }
 
 func (s *Store) CountUsers(ctx context.Context) (int, error) {

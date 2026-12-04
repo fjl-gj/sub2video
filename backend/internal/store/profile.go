@@ -35,5 +35,8 @@ RETURNING id, public_id, email, password_hash, display_name, role, status, token
 	if errors.Is(err, ErrNotFound) {
 		return nil, ErrAuthStateChanged
 	}
+	if err == nil {
+		s.InvalidateUserAuthCache(ctx, userID)
+	}
 	return user, err
 }

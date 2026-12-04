@@ -97,6 +97,7 @@ func main() {
 	defer rdb.Close()
 
 	st := store.New(pool)
+	st.AuthCache = store.NewRedisUserAuthCache(rdb, 15*time.Second)
 	if !cfg.SkipBootstrap {
 		if err := st.SeedBasics(ctx); err != nil {
 			log.Fatalf("seed: %v", err)

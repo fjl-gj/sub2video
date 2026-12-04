@@ -166,7 +166,11 @@ func (s *Store) UpdateAdminCustomer(ctx context.Context, actorID int64, id strin
 	if err != nil {
 		return nil, err
 	}
-	return item, tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	s.InvalidateUserAuthCache(ctx, userID)
+	return item, nil
 }
 
 func (s *Store) ResetAdminCustomerPassword(ctx context.Context, actorID int64, id, passwordHash string) error {
@@ -198,5 +202,9 @@ func (s *Store) ResetAdminCustomerPassword(ctx context.Context, actorID int64, i
 	if err := appendCustomerAudit(ctx, tx, actorID, "customer.reset_password", id, map[string]any{"sessionsRevoked": true}); err != nil {
 		return err
 	}
-	return tx.Commit(ctx)
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	s.InvalidateUserAuthCache(ctx, userID)
+	return nil
 }

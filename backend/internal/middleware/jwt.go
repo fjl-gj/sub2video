@@ -17,11 +17,11 @@ const ContextUser = "user"
 // queryTokenMediaPaths restricts ?access_token= query authentication strictly
 // to read-only binary media endpoints needed by legacy <img/video> tags.
 var queryTokenMediaPaths = map[string]bool{
-	"/api/v1/client/uploads/:id":                 true,
-	"/api/v1/client/assets/:assetId":             true,
-	"/api/v1/client/projects/:id/files/:fileId":  true,
-	"/api/v1/client/images/tasks/:id/result":     true,
-	"/api/v1/admin/tasks/:id/image":              true,
+	"/api/v1/client/uploads/:id":                true,
+	"/api/v1/client/assets/:assetId":            true,
+	"/api/v1/client/projects/:id/files/:fileId": true,
+	"/api/v1/client/images/tasks/:id/result":    true,
+	"/api/v1/admin/tasks/:id/image":             true,
 }
 
 // AllowsQueryAccessToken reports whether the matched route may authenticate
@@ -56,7 +56,7 @@ func JWTAuth(authSvc *auth.Service, st *store.Store) gin.HandlerFunc {
 			response.Fail(c, 401, "INVALID_TOKEN", "Invalid token")
 			return
 		}
-		user, err := st.GetUserByID(c.Request.Context(), claims.UserID)
+		user, err := st.GetUserForAuthByID(c.Request.Context(), claims.UserID)
 		if err != nil || !user.IsActive() {
 			response.Fail(c, 401, "USER_INACTIVE", "User not found or inactive")
 			return
