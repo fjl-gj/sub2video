@@ -177,6 +177,7 @@ func NewRouter(cfg config.Config, st *store.Store, authSvc *auth.Service, mailSv
 				admin.GET("/tickets", adminH.ListTickets)
 				admin.PATCH("/tickets/:id", adminH.UpdateTicket)
 				admin.GET("/audit-logs", adminH.ListAuditLogs)
+				admin.GET("/ops/summary", adminH.OpsSummary)
 				admin.GET("/settings", adminH.GetSettings)
 				admin.PUT("/settings", adminH.UpdateSettings)
 				admin.POST("/settings/test-smtp", adminH.TestSMTP)
